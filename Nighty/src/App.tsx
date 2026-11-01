@@ -705,29 +705,25 @@ export default function App() {
     console.warn('[NightWrapUp] Pull-to-refresh finished');
   };
 
-  const handleSaveSharedSong = async (libraryId: string) => {
-    if (!sharedYoutubeUrl) {
+  const handleSaveSharedSong = (libraryId: string) => {
+    const youtubeUrl = sharedYoutubeUrl;
+    if (!youtubeUrl) {
       return;
     }
 
-    try {
-      setIsSavingSharedSong(true);
-      setError('');
-      await saveSongToLibrary(libraryId, sharedYoutubeUrl);
-      setSharedYoutubeUrl(null);
-      resetShareIntent();
-      await loadLibraries(libraryId);
-    } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : 'Could not save the shared song.');
-    } finally {
-      setIsSavingSharedSong(false);
-    }
+    setIsSavingSharedSong(false);
+    setSharedYoutubeUrl(null);
+    resetShareIntent();
+    setError('');
+
+    void saveSongToLibrary(libraryId, youtubeUrl)
+      .then(() => loadLibraries(libraryId))
+      .catch((saveError) => {
+        setError(saveError instanceof Error ? saveError.message : 'Could not save the shared song.');
+      });
   };
 
   const dismissSharedSong = () => {
-    if (isSavingSharedSong) {
-      return;
-    }
     setSharedYoutubeUrl(null);
     resetShareIntent();
   };
