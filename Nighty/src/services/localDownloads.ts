@@ -98,6 +98,66 @@ export const downloadSongLocally = async (
   return download;
 };
 
+export const replaceLocalDownloadWithTrimmedAudio = async (
+  download: LocalDownload,
+  trimmedUri: string,
+  duration: number,
+): Promise<LocalDownload> => {
+  if (isWeb || !downloadsDirectory) {
+    throw new Error('Local audio editing is not supported on web.');
+  }
+  if (!Number.isFinite(duration) || duration <= 0) {
+    throw new Error('The trimmed audio duration is invalid.');
+  }
+
+  const source = new File(trimmedUri);
+  if (!source.exists) {
+    throw new Error('The trimmed audio file could not be found.');
+  }
+
+  const destination = new File(
+    downloadsDirectory,
+    `${download.songId}-trimmed-${Date.now()}.m4a`,
+  );
+  await source.copy(destination);
+
+  const updatedDownload: LocalDownload = {
+    ...download,
+    localUri: destination.uri,
+    duration,
+    downloadedAt: new Date().toISOString(),
+    size: destination.size,
+  };
+
+  try {
+    const downloads = await readDownloads();
+    downloads[download.songId] = updatedDownload;
+    writeDownloads(downloads);
+  } catch (error) {
+    if (destination.exists) {
+      try {
+        destination.delete();
+      } catch (cleanupError) {
+        console.warn('Could not remove the uncommitted trimmed audio file.', cleanupError);
+      }
+    }
+    throw error;
+  }
+
+  if (download.localUri !== destination.uri) {
+    try {
+      const previousFile = new File(download.localUri);
+      if (previousFile.exists) {
+        previousFile.delete();
+      }
+    } catch (error) {
+      console.warn('Trimmed audio was saved, but the previous download could not be removed.', error);
+    }
+  }
+
+  return updatedDownload;
+};
+
 export const removeLocalDownload = async (songId: string) => {
   if (isWeb) return;
   const downloads = await readDownloads();

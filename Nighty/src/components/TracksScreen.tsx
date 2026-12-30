@@ -15,6 +15,7 @@ import { LibraryItem, SongItem } from '../types/api';
 import { LocalDownload } from '../services/localDownloads';
 import { LocalQueue, QueueMode } from '../services/localQueues';
 import { BottomSheetPlayer } from './BottomSheetPlayer';
+import { BackendStatusIndicator } from './BackendStatusIndicator';
 
 const MINI_HEIGHT = 64;
 
@@ -145,12 +146,15 @@ export function TracksScreen({
           <Text style={styles.topBarTitle}>NightWrapUp</Text>
         </View>
 
-        <Pressable
-          style={({ pressed }) => [styles.createButton, pressed && styles.createButtonPressed]}
-          onPress={openCreate}
-        >
-          <Text style={styles.createButtonText}>+ New track</Text>
-        </Pressable>
+        <View style={styles.topBarActions}>
+          <BackendStatusIndicator />
+          <Pressable
+            style={({ pressed }) => [styles.createButton, pressed && styles.createButtonPressed]}
+            onPress={openCreate}
+          >
+            <Text style={styles.createButtonText}>+ New track</Text>
+          </Pressable>
+        </View>
       </View>
 
       {/* ── Track Header matching LibraryScreen ── */}
@@ -388,6 +392,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   topBarIcon: {
     width: 38,

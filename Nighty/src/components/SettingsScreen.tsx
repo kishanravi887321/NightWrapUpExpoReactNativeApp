@@ -1,14 +1,22 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Linking,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
+import { BackendStatusIndicator } from './BackendStatusIndicator';
+import {
+  hasStoredDownloadEngineApiKey,
+  removeStoredDownloadEngineApiKey,
+  storeDownloadEngineApiKey,
+} from '../services/downloadEngine';
 
 type SettingsScreenProps = {
   onLogout: () => void;
@@ -16,6 +24,69 @@ type SettingsScreenProps = {
 };
 
 export function SettingsScreen({ onLogout, onShowSplash }: SettingsScreenProps) {
+  const [downloadApiKey, setDownloadApiKey] = useState('');
+  const [hasStoredDownloadApiKey, setHasStoredDownloadApiKey] = useState(false);
+  const [isUpdatingDownloadApiKey, setIsUpdatingDownloadApiKey] = useState(false);
+  const [downloadApiKeyMessage, setDownloadApiKeyMessage] = useState('');
+  const [downloadApiKeyError, setDownloadApiKeyError] = useState(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    void hasStoredDownloadEngineApiKey()
+      .then((hasKey) => {
+        if (isMounted) {
+          setHasStoredDownloadApiKey(hasKey);
+        }
+      })
+      .catch((error: unknown) => {
+        if (isMounted) {
+          setDownloadApiKeyError(true);
+          setDownloadApiKeyMessage(
+            error instanceof Error ? error.message : 'Could not check the saved API key.',
+          );
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const handleSaveDownloadApiKey = async () => {
+    try {
+      setIsUpdatingDownloadApiKey(true);
+      await storeDownloadEngineApiKey(downloadApiKey);
+      setHasStoredDownloadApiKey(true);
+      setDownloadApiKey('');
+      setDownloadApiKeyError(false);
+      setDownloadApiKeyMessage('API key saved securely on this device.');
+    } catch (error) {
+      setDownloadApiKeyError(true);
+      setDownloadApiKeyMessage(
+        error instanceof Error ? error.message : 'Could not save the download service API key.',
+      );
+    } finally {
+      setIsUpdatingDownloadApiKey(false);
+    }
+  };
+
+  const handleRemoveDownloadApiKey = async () => {
+    try {
+      setIsUpdatingDownloadApiKey(true);
+      await removeStoredDownloadEngineApiKey();
+      setHasStoredDownloadApiKey(false);
+      setDownloadApiKeyError(false);
+      setDownloadApiKeyMessage('Saved API key removed.');
+    } catch (error) {
+      setDownloadApiKeyError(true);
+      setDownloadApiKeyMessage(
+        error instanceof Error ? error.message : 'Could not remove the saved API key.',
+      );
+    } finally {
+      setIsUpdatingDownloadApiKey(false);
+    }
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <StatusBar style="light" />
@@ -28,9 +99,12 @@ export function SettingsScreen({ onLogout, onShowSplash }: SettingsScreenProps) 
           </View>
           <Text style={styles.topBarTitle}>NightWrapUp</Text>
         </View>
-        <View style={styles.settingsBadge}>
-          <Text style={styles.settingsBadgeIcon}>⚙</Text>
-          <Text style={styles.settingsBadgeText}>SETTINGS</Text>
+        <View style={styles.topBarActions}>
+          <BackendStatusIndicator />
+          <View style={styles.settingsBadge}>
+            <Text style={styles.settingsBadgeIcon}>⚙</Text>
+            <Text style={styles.settingsBadgeText}>SETTINGS</Text>
+          </View>
         </View>
       </View>
 
@@ -61,6 +135,69 @@ export function SettingsScreen({ onLogout, onShowSplash }: SettingsScreenProps) 
             </View>
             <Text style={styles.actionChevron}>›</Text>
           </Pressable>
+        </View>
+
+        <Text style={styles.sectionHeader}>DOWNLOAD ENGINE</Text>
+        <View style={styles.card}>
+          <Text style={styles.infoLabel}>Service API key</Text>
+          <Text style={styles.infoValue}>
+            {hasStoredDownloadApiKey
+              ? 'A key is saved securely on this device.'
+              : 'Enter the key to enable MP3 downloads.'}
+          </Text>
+          <TextInput
+            value={downloadApiKey}
+            onChangeText={setDownloadApiKey}
+            placeholder="Download service API key"
+            placeholderTextColor="#60758b"
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.downloadApiKeyInput}
+            editable={!isUpdatingDownloadApiKey}
+          />
+          <View style={styles.downloadApiKeyActions}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.downloadApiKeySaveButton,
+                (!downloadApiKey.trim() || isUpdatingDownloadApiKey) &&
+                  styles.downloadApiKeyButtonDisabled,
+                pressed && downloadApiKey.trim() && styles.downloadApiKeyButtonPressed,
+              ]}
+              disabled={!downloadApiKey.trim() || isUpdatingDownloadApiKey}
+              onPress={() => void handleSaveDownloadApiKey()}
+            >
+              {isUpdatingDownloadApiKey ? (
+                <ActivityIndicator color="#030914" size="small" />
+              ) : (
+                <Text style={styles.downloadApiKeySaveText}>Save key</Text>
+              )}
+            </Pressable>
+            {hasStoredDownloadApiKey ? (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.downloadApiKeyRemoveButton,
+                  isUpdatingDownloadApiKey && styles.downloadApiKeyButtonDisabled,
+                  pressed && styles.downloadApiKeyButtonPressed,
+                ]}
+                disabled={isUpdatingDownloadApiKey}
+                onPress={() => void handleRemoveDownloadApiKey()}
+              >
+                <Text style={styles.downloadApiKeyRemoveText}>Remove</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {downloadApiKeyMessage ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.downloadApiKeyMessage,
+                downloadApiKeyError && styles.downloadApiKeyMessageError,
+              ]}
+            >
+              {downloadApiKeyMessage}
+            </Text>
+          ) : null}
         </View>
 
         {/* ── Audio Engine & Playback ── */}
@@ -167,6 +304,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+  },
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   topBarIcon: {
     width: 38,
@@ -325,6 +467,63 @@ const styles = StyleSheet.create({
     color: '#7b95b0',
     fontSize: 12,
     marginTop: 2,
+  },
+  downloadApiKeyInput: {
+    color: '#ffffff',
+    backgroundColor: '#07172b',
+    borderWidth: 1,
+    borderColor: 'rgba(0, 229, 255, 0.25)',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 12,
+  },
+  downloadApiKeyActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 10,
+  },
+  downloadApiKeySaveButton: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 42,
+    backgroundColor: '#00e5ff',
+    borderRadius: 10,
+  },
+  downloadApiKeySaveText: {
+    color: '#030914',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  downloadApiKeyRemoveButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 42,
+    paddingHorizontal: 16,
+    backgroundColor: '#07172b',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 113, 133, 0.45)',
+  },
+  downloadApiKeyRemoveText: {
+    color: '#fb7185',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  downloadApiKeyButtonDisabled: {
+    opacity: 0.55,
+  },
+  downloadApiKeyButtonPressed: {
+    opacity: 0.8,
+  },
+  downloadApiKeyMessage: {
+    color: '#34d399',
+    fontSize: 12,
+    marginTop: 8,
+  },
+  downloadApiKeyMessageError: {
+    color: '#fb7185',
   },
   cyanBadge: {
     backgroundColor: 'rgba(0, 229, 255, 0.12)',
