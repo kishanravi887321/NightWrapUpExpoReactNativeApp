@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Platform, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, AppState, Platform, View } from 'react-native';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useShareIntent } from 'expo-share-intent';
 import type { FinishTrimmingEvent } from 'react-native-video-trim';
@@ -17,6 +17,7 @@ import {
   fetchLibraries,
   fetchSongsForLibrary,
   getStoredToken,
+  getStoredUserId,
   mobileLogin,
   replaceSongAudio,
   saveSongToLibrary,
@@ -42,8 +43,16 @@ import {
   updateLocalQueue,
 } from './services/localQueues';
 import { playbackClock } from './services/playbackClock';
-import { importYoutubeSongToLibrary } from './services/songImport';
+import {
+  prepareYoutubeSongUpload,
+  uploadQueuedSong,
+} from './services/songImport';
 import type { SongImportStatus } from './services/songImport';
+import {
+  getSongUploadQueue,
+  removeSongUploadQueueEntry,
+  updateSongUploadQueueEntry,
+} from './services/songUploadQueue';
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
@@ -67,6 +76,9 @@ export default function App() {
       state: 'idle',
       message: 'Ready to download and add the shared song.',
     });
+  const [pendingUploadCount, setPendingUploadCount] = useState(0);
+  const [isProcessingUploads, setIsProcessingUploads] = useState(false);
+  const [pendingUploadError, setPendingUploadError] = useState('');
   const [isCreatingLibrary, setIsCreatingLibrary] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('libraries');
   const [localDownloads, setLocalDownloads] = useState<Record<string, LocalDownload>>({});
@@ -92,6 +104,11 @@ export default function App() {
   const userPauseIntentRef = useRef(false);
   const downloadEngineRequestIdRef = useRef(0);
   const shareImportInFlightRef = useRef(false);
+  const queuedImportRequestIdsRef = useRef(new Map<string, number>());
+  const uploadQueueProcessingRef = useRef(false);
+  const uploadQueueRunRequestedRef = useRef(false);
+  const uploadQueueRetryRequestedRef = useRef(false);
+  const knownLibrarySongIdsRef = useRef(new Set<string>());
   const pendingTrimDownloadRef = useRef<LocalDownload | null>(null);
   const videoTrimLoadErrorRef = useRef<string | null>(null);
 
@@ -109,6 +126,60 @@ export default function App() {
     () => (selectedLibraryId ? songsByLibrary[selectedLibraryId] ?? [] : []),
     [selectedLibraryId, songsByLibrary],
   );
+  useEffect(() => {
+    const songIds = new Set<string>();
+    for (const [libraryId, songs] of Object.entries(songsByLibrary)) {
+      for (const song of songs) {
+        songIds.add(`${libraryId}:${song._id}`);
+      }
+    }
+    knownLibrarySongIdsRef.current = songIds;
+  }, [songsByLibrary]);
+
+  const addImportedSongToLibrary = useCallback((libraryId: string, song: ApiSong) => {
+    const songKey = `${libraryId}:${song._id}`;
+    const isNewSong = !knownLibrarySongIdsRef.current.has(songKey);
+    knownLibrarySongIdsRef.current.add(songKey);
+
+    setSongsByLibrary((current) => {
+      const currentSongs = current[libraryId] ?? [];
+      const songIndex = currentSongs.findIndex((currentSong) => currentSong._id === song._id);
+      const mappedSong = mapSong(song, songIndex >= 0 ? songIndex : currentSongs.length);
+      return {
+        ...current,
+        [libraryId]:
+          songIndex >= 0
+            ? currentSongs.map((currentSong, index) =>
+                index === songIndex ? mappedSong : currentSong,
+              )
+            : [...currentSongs, mappedSong],
+      };
+    });
+
+    if (isNewSong) {
+      setLibraries((current) =>
+        current.map((library) =>
+          library._id === libraryId
+            ? { ...library, songCount: (library.songCount ?? 0) + 1 }
+            : library,
+        ),
+      );
+    }
+  }, []);
+
+  const refreshPendingUploadCount = useCallback(async (ownerId?: string) => {
+    const resolvedOwnerId = ownerId ?? (await getStoredUserId());
+    const queue = await getSongUploadQueue();
+    const ownedQueue = resolvedOwnerId
+      ? queue.filter((entry) => entry.ownerId === resolvedOwnerId)
+      : [];
+    setPendingUploadCount(
+      ownedQueue.length,
+    );
+    setPendingUploadError(
+      ownedQueue.find((entry) => entry.status === 'failed')?.lastError ?? '',
+    );
+  }, []);
 
   const playingSongs = useMemo(() => {
     if (playingLibraryId && songsByLibrary[playingLibraryId]) {
@@ -884,6 +955,157 @@ export default function App() {
     console.warn('[NightWrapUp] Pull-to-refresh finished');
   };
 
+  const processPendingSongUploads = useCallback(
+    async (retryFailed: boolean) => {
+      if (!isAuthenticated || isLoading) {
+        return;
+      }
+      if (uploadQueueProcessingRef.current) {
+        uploadQueueRunRequestedRef.current = true;
+        uploadQueueRetryRequestedRef.current =
+          uploadQueueRetryRequestedRef.current || retryFailed;
+        return;
+      }
+
+      uploadQueueProcessingRef.current = true;
+      setIsProcessingUploads(true);
+      let shouldRetryFailed = retryFailed;
+      const attemptedJobs = new Set<string>();
+
+      try {
+        while (true) {
+          const ownerId = await getStoredUserId();
+          if (!ownerId) {
+            setPendingUploadCount(0);
+            break;
+          }
+
+          let queue = await getSongUploadQueue();
+          if (shouldRetryFailed || uploadQueueRetryRequestedRef.current) {
+            for (const entry of queue) {
+              if (entry.ownerId === ownerId && entry.status === 'failed') {
+                await updateSongUploadQueueEntry(entry.id, {
+                  status: 'queued',
+                  lastError: undefined,
+                });
+              }
+            }
+            shouldRetryFailed = false;
+            uploadQueueRetryRequestedRef.current = false;
+            queue = await getSongUploadQueue();
+          }
+
+          const ownedQueue = queue.filter((entry) => entry.ownerId === ownerId);
+          setPendingUploadCount(ownedQueue.length);
+          const nextJob = ownedQueue.find(
+            (entry) => entry.status === 'queued' && !attemptedJobs.has(entry.id),
+          );
+
+          if (!nextJob) {
+            if (uploadQueueRunRequestedRef.current) {
+              uploadQueueRunRequestedRef.current = false;
+              shouldRetryFailed = uploadQueueRetryRequestedRef.current;
+              uploadQueueRetryRequestedRef.current = false;
+              continue;
+            }
+            break;
+          }
+
+          attemptedJobs.add(nextJob.id);
+          const requestId = queuedImportRequestIdsRef.current.get(nextJob.id);
+          try {
+            const song = await uploadQueuedSong(nextJob, (message) => {
+              if (
+                requestId !== undefined &&
+                requestId === downloadEngineRequestIdRef.current
+              ) {
+                setDownloadEngineRequestStatus({ state: 'pending', message });
+              }
+            });
+
+            const currentOwnerId = await getStoredUserId();
+            await removeSongUploadQueueEntry(nextJob.id);
+            queuedImportRequestIdsRef.current.delete(nextJob.id);
+            if (currentOwnerId === ownerId) {
+              addImportedSongToLibrary(nextJob.libraryId, song);
+            }
+            await refreshPendingUploadCount(currentOwnerId ?? undefined);
+
+            if (
+              currentOwnerId === ownerId &&
+              requestId !== undefined &&
+              requestId === downloadEngineRequestIdRef.current
+            ) {
+              setSelectedLibraryId(nextJob.libraryId);
+              setDownloadEngineRequestStatus({
+                state: 'downloaded',
+                message: 'Added to library.',
+              });
+              shareImportInFlightRef.current = false;
+              setIsSavingSharedSong(false);
+            }
+          } catch (uploadError) {
+            const message =
+              uploadError instanceof Error ? uploadError.message : 'The queued upload failed.';
+            await updateSongUploadQueueEntry(nextJob.id, {
+              status: 'failed',
+              lastError: message,
+            });
+            queuedImportRequestIdsRef.current.delete(nextJob.id);
+            const currentOwnerId = await getStoredUserId();
+            await refreshPendingUploadCount(currentOwnerId ?? undefined);
+            if (
+              currentOwnerId === ownerId &&
+              requestId !== undefined &&
+              requestId === downloadEngineRequestIdRef.current
+            ) {
+              setDownloadEngineRequestStatus({ state: 'failed', message });
+              shareImportInFlightRef.current = false;
+              setIsSavingSharedSong(false);
+            } else if (currentOwnerId === ownerId) {
+              setError(`Queued upload failed: ${message}`);
+            }
+          }
+        }
+      } catch (queueError) {
+        const message =
+          queueError instanceof Error
+            ? queueError.message
+            : 'Could not process the pending upload queue.';
+        setError(message);
+        for (const [jobId, requestId] of queuedImportRequestIdsRef.current) {
+          if (requestId === downloadEngineRequestIdRef.current) {
+            setDownloadEngineRequestStatus({ state: 'failed', message });
+            shareImportInFlightRef.current = false;
+            setIsSavingSharedSong(false);
+            queuedImportRequestIdsRef.current.delete(jobId);
+          }
+        }
+      } finally {
+        uploadQueueProcessingRef.current = false;
+        setIsProcessingUploads(false);
+      }
+    },
+    [addImportedSongToLibrary, isAuthenticated, isLoading, refreshPendingUploadCount],
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || isLoading) {
+      if (!isAuthenticated) {
+        setPendingUploadCount(0);
+      }
+      return;
+    }
+
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void processPendingSongUploads(true);
+      }
+    });
+    void processPendingSongUploads(true);
+    return () => subscription.remove();
+  }, [isAuthenticated, isLoading, processPendingSongUploads]);
+
   const handleSaveSharedSong = async (
     libraryId: string,
     method: 'server' | 'local',
@@ -905,60 +1127,58 @@ export default function App() {
           : 'Starting server download…',
     });
 
+    let queuedForUpload = false;
     try {
-      let song: ApiSong;
-      let result: Awaited<ReturnType<typeof importYoutubeSongToLibrary>> | null = null;
-
       if (method === 'local') {
         if (!(await checkDownloadEngineHealth())) {
           throw new Error('Start the local server first.');
         }
-        result = await importYoutubeSongToLibrary(libraryId, youtubeUrl, (message) => {
+        const ownerId = await getStoredUserId();
+        if (!ownerId) {
+          throw new Error('Sign out and back in once to enable persistent uploads.');
+        }
+        const result = await prepareYoutubeSongUpload(
+          ownerId,
+          libraryId,
+          youtubeUrl,
+          (message) => {
+            if (requestId === downloadEngineRequestIdRef.current) {
+              setDownloadEngineRequestStatus({ state: 'pending', message });
+            }
+          },
+        );
+
+        if (!result.alreadySaved) {
+          queuedForUpload = true;
+          queuedImportRequestIdsRef.current.set(result.job.id, requestId);
           if (requestId === downloadEngineRequestIdRef.current) {
-            setDownloadEngineRequestStatus({ state: 'pending', message });
+            setDownloadEngineRequestStatus({
+              state: 'pending',
+              message: 'Queued for upload…',
+            });
           }
-        });
-        song = result.song;
-      } else {
-        song = await saveSongToLibrary(libraryId, youtubeUrl);
+          await refreshPendingUploadCount(ownerId);
+          uploadQueueRunRequestedRef.current = true;
+          void processPendingSongUploads(false);
+          return;
+        }
+
+        addImportedSongToLibrary(libraryId, result.song);
+        if (requestId === downloadEngineRequestIdRef.current) {
+          setSelectedLibraryId(libraryId);
+          setDownloadEngineRequestStatus({
+            state: 'downloaded',
+            message: 'Already in library.',
+          });
+        }
+        return;
       }
 
-      const librarySongs = songsByLibrary[libraryId] ?? [];
-      const existingIndex = librarySongs.findIndex((librarySong) => librarySong._id === song._id);
-      const mappedSong = mapSong(song, existingIndex >= 0 ? existingIndex : librarySongs.length);
-      setSongsByLibrary((current) => {
-        const currentSongs = current[libraryId] ?? [];
-        const songIndex = currentSongs.findIndex((currentSong) => currentSong._id === song._id);
-        return {
-          ...current,
-          [libraryId]:
-            songIndex >= 0
-              ? currentSongs.map((song, index) => (index === songIndex ? mappedSong : song))
-              : [...currentSongs, mappedSong],
-        };
-      });
-      if (existingIndex < 0) {
-        setLibraries((current) =>
-          current.map((library) =>
-            library._id === libraryId
-              ? {
-                  ...library,
-                  songCount: (library.songCount ?? 0) + 1,
-                }
-              : library,
-          ),
-        );
-      }
+      const song = await saveSongToLibrary(libraryId, youtubeUrl);
+      addImportedSongToLibrary(libraryId, song);
       if (requestId === downloadEngineRequestIdRef.current) {
         setSelectedLibraryId(libraryId);
-      }
-
-      const message =
-        method === 'local' && result?.alreadySaved
-          ? 'Already in library.'
-          : 'Added to library.';
-      if (requestId === downloadEngineRequestIdRef.current) {
-        setDownloadEngineRequestStatus({ state: 'downloaded', message });
+        setDownloadEngineRequestStatus({ state: 'downloaded', message: 'Added to library.' });
       }
     } catch (downloadError) {
       const message =
@@ -971,7 +1191,7 @@ export default function App() {
         setError(`Background import failed: ${message}`);
       }
     } finally {
-      if (requestId === downloadEngineRequestIdRef.current) {
+      if (!queuedForUpload && requestId === downloadEngineRequestIdRef.current) {
         shareImportInFlightRef.current = false;
         setIsSavingSharedSong(false);
       }
@@ -1250,7 +1470,13 @@ export default function App() {
           onSeek={(seconds) => void handleSeek(seconds)}
         />
       ) : (
-        <SettingsScreen onLogout={confirmLogout} onShowSplash={() => setShowSplash(true)} />
+        <SettingsScreen
+          onLogout={confirmLogout}
+          pendingUploadCount={pendingUploadCount}
+          pendingUploadError={pendingUploadError}
+          isProcessingUploads={isProcessingUploads}
+          onRetryUploads={() => void processPendingSongUploads(true)}
+        />
       )}
       <BottomNavigation
         activeTab={activeTab}

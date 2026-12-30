@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
 import type { CloudinarySignedUpload } from './api';
 
 export type SongUploadQueueEntry = {
@@ -22,9 +23,17 @@ type NewSongUploadQueueEntry = Omit<
   'id' | 'status' | 'stage' | 'createdAt' | 'lastError'
 >;
 
-const queueDirectory = new Directory(Paths.document, 'song-upload-queue');
-const queueFile = new File(queueDirectory, 'queue.json');
+const queueDirectory =
+  Platform.OS === 'web' ? null : new Directory(Paths.document, 'song-upload-queue');
+const queueFile = queueDirectory ? new File(queueDirectory, 'queue.json') : null;
 let queueOperations = Promise.resolve();
+
+const requireQueueFiles = () => {
+  if (!queueDirectory || !queueFile) {
+    throw new Error('Persistent song uploads are only available on native devices.');
+  }
+  return { directory: queueDirectory, file: queueFile };
+};
 
 const withQueueLock = async <T>(operation: () => Promise<T>): Promise<T> => {
   const previousOperation = queueOperations;
@@ -69,13 +78,14 @@ const isQueueEntry = (value: unknown): value is SongUploadQueueEntry =>
   (value.lastError === undefined || typeof value.lastError === 'string');
 
 const readQueue = async (): Promise<SongUploadQueueEntry[]> => {
-  if (!queueFile.exists) {
+  const { file } = requireQueueFiles();
+  if (!file.exists) {
     return [];
   }
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await queueFile.text());
+    parsed = JSON.parse(await file.text());
   } catch (error) {
     throw new Error(
       `Could not read the pending upload queue: ${
@@ -91,11 +101,12 @@ const readQueue = async (): Promise<SongUploadQueueEntry[]> => {
 };
 
 const writeQueue = async (entries: SongUploadQueueEntry[]): Promise<void> => {
-  queueDirectory.create({ idempotent: true, intermediates: true });
-  const temporaryFile = new File(queueDirectory, 'queue.json.tmp');
+  const { directory, file } = requireQueueFiles();
+  directory.create({ idempotent: true, intermediates: true });
+  const temporaryFile = new File(directory, 'queue.json.tmp');
   temporaryFile.create({ overwrite: true });
   temporaryFile.write(JSON.stringify(entries));
-  await temporaryFile.move(queueFile, { overwrite: true });
+  await temporaryFile.move(file, { overwrite: true });
 };
 
 export const getSongUploadQueue = (): Promise<SongUploadQueueEntry[]> =>

@@ -118,19 +118,9 @@ export const uploadQueuedSong = async (
   job: SongUploadQueueEntry,
   onProgress: SongImportProgress,
 ): Promise<ApiSong> => {
-  const mp3File = new File(job.fileUri);
-  if (!mp3File.exists) {
-    throw new Error(`The queued MP3 file is missing: ${job.fileName}`);
-  }
-
   let currentJob = job;
 
-  if (currentJob.stage === 'uploaded') {
-    onProgress('Finishing…');
-    return completeMobileSongUpload(currentJob.songId);
-  }
-
-  if (currentJob.stage === 'uploading') {
+  if (currentJob.stage === 'uploading' || currentJob.stage === 'uploaded') {
     onProgress('Checking upload…');
     try {
       return await completeMobileSongUpload(currentJob.songId);
@@ -147,6 +137,11 @@ export const uploadQueuedSong = async (
     }
   }
 
+  const mp3File = new File(currentJob.fileUri);
+  if (!mp3File.exists) {
+    throw new Error(`The queued MP3 file is missing: ${currentJob.fileName}`);
+  }
+
   onProgress('Uploading…');
   await updateSongUploadQueueEntry(currentJob.id, {
     stage: 'uploading',
@@ -161,9 +156,18 @@ export const uploadQueuedSong = async (
       currentJob.fileName,
       'Could not upload the MP3 to Cloudinary.',
     );
-  } catch {
+  } catch (uploadError) {
     onProgress('Refreshing upload…');
-    const refreshed = await refreshQueuedUpload(currentJob);
+    let refreshed: Awaited<ReturnType<typeof refreshQueuedUpload>>;
+    try {
+      refreshed = await refreshQueuedUpload(currentJob);
+    } catch (refreshError) {
+      const uploadMessage =
+        uploadError instanceof Error ? uploadError.message : 'The Cloudinary upload failed.';
+      const refreshMessage =
+        refreshError instanceof Error ? refreshError.message : 'Could not refresh upload details.';
+      throw new Error(`${uploadMessage} ${refreshMessage}`);
+    }
     if (refreshed.alreadySaved) {
       return refreshed.song;
     }
@@ -174,12 +178,20 @@ export const uploadQueuedSong = async (
       status: 'queued',
       lastError: undefined,
     });
-    await uploadSignedCloudinaryAsset(
-      currentJob.upload,
-      currentJob.fileUri,
-      currentJob.fileName,
-      'Could not upload the MP3 to Cloudinary.',
-    );
+    try {
+      await uploadSignedCloudinaryAsset(
+        currentJob.upload,
+        currentJob.fileUri,
+        currentJob.fileName,
+        'Could not upload the MP3 to Cloudinary.',
+      );
+    } catch (retryError) {
+      throw new Error(
+        retryError instanceof Error
+          ? `Cloudinary upload retry failed: ${retryError.message}`
+          : 'Cloudinary upload retry failed.',
+      );
+    }
   }
 
   await updateSongUploadQueueEntry(currentJob.id, {

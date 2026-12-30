@@ -20,10 +20,19 @@ import {
 
 type SettingsScreenProps = {
   onLogout: () => void;
-  onShowSplash?: () => void;
+  pendingUploadCount: number;
+  pendingUploadError: string;
+  isProcessingUploads: boolean;
+  onRetryUploads: () => void;
 };
 
-export function SettingsScreen({ onLogout, onShowSplash }: SettingsScreenProps) {
+export function SettingsScreen({
+  onLogout,
+  pendingUploadCount,
+  pendingUploadError,
+  isProcessingUploads,
+  onRetryUploads,
+}: SettingsScreenProps) {
   const [downloadApiKey, setDownloadApiKey] = useState('');
   const [hasStoredDownloadApiKey, setHasStoredDownloadApiKey] = useState(false);
   const [isUpdatingDownloadApiKey, setIsUpdatingDownloadApiKey] = useState(false);
@@ -108,47 +117,65 @@ export function SettingsScreen({ onLogout, onShowSplash }: SettingsScreenProps) 
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* ── Account & Key Management ── */}
-        <Text style={styles.sectionHeader}>ACCOUNT & SECURITY</Text>
+      <ScrollView
+        style={styles.scrollView}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        <Text style={styles.sectionHeader}>ACCOUNT</Text>
         <View style={styles.card}>
-          <View style={styles.sessionStatusRow}>
-            <View style={styles.statusDot} />
-            <Text style={styles.sessionStatusText}>Active Mobile Session</Text>
-          </View>
-          <Text style={styles.sessionDescription}>
-            Logged in securely with your 8-digit mobile authentication key.
-          </Text>
-
           <Pressable
             style={({ pressed }) => [styles.actionButton, pressed && styles.actionButtonPressed]}
             onPress={() => void Linking.openURL('https://nightwrapup.ziax.online/')}
           >
-            <View style={styles.actionLeft}>
-              <View style={styles.actionIconWrap}>
-                <Text style={styles.actionIcon}>🔑</Text>
-              </View>
-              <View>
-                <Text style={styles.actionTitle}>Manage Mobile Key</Text>
-                <Text style={styles.actionSubtitle}>Open online web dashboard</Text>
-              </View>
-            </View>
+            <Text style={styles.actionTitle}>Manage mobile key</Text>
             <Text style={styles.actionChevron}>›</Text>
           </Pressable>
         </View>
 
+        {pendingUploadCount > 0 && (
+          <>
+            <Text style={styles.sectionHeader}>UPLOAD QUEUE</Text>
+            <View style={styles.card}>
+              <Text style={styles.infoLabel}>
+                {pendingUploadCount} pending
+              </Text>
+              <Text style={styles.infoValue}>Uploads resume when the app opens.</Text>
+              {pendingUploadError ? (
+                <Text style={[styles.infoValue, styles.downloadApiKeyMessageError]}>
+                  {pendingUploadError}
+                </Text>
+              ) : null}
+              <Pressable
+                style={({ pressed }) => [
+                  styles.queueRetryButton,
+                  isProcessingUploads && styles.downloadApiKeyButtonDisabled,
+                  pressed && !isProcessingUploads && styles.downloadApiKeyButtonPressed,
+                ]}
+                disabled={isProcessingUploads}
+                onPress={onRetryUploads}
+              >
+                {isProcessingUploads ? (
+                  <ActivityIndicator color="#00e5ff" size="small" />
+                ) : (
+                  <Text style={styles.queueRetryText}>Retry uploads</Text>
+                )}
+              </Pressable>
+            </View>
+          </>
+        )}
+
         <Text style={styles.sectionHeader}>DOWNLOAD ENGINE</Text>
         <View style={styles.card}>
-          <Text style={styles.infoLabel}>Service API key</Text>
           <Text style={styles.infoValue}>
             {hasStoredDownloadApiKey
-              ? 'A key is saved securely on this device.'
-              : 'Enter the key to enable MP3 downloads.'}
+              ? 'Key saved securely on this device.'
+              : 'Key required for local downloads.'}
           </Text>
           <TextInput
             value={downloadApiKey}
             onChangeText={setDownloadApiKey}
-            placeholder="Download service API key"
+            placeholder="Paste service API key"
             placeholderTextColor="#60758b"
             secureTextEntry
             autoCapitalize="none"
@@ -170,7 +197,7 @@ export function SettingsScreen({ onLogout, onShowSplash }: SettingsScreenProps) 
               {isUpdatingDownloadApiKey ? (
                 <ActivityIndicator color="#030914" size="small" />
               ) : (
-                <Text style={styles.downloadApiKeySaveText}>Save key</Text>
+                <Text style={styles.downloadApiKeySaveText}>Save</Text>
               )}
             </Pressable>
             {hasStoredDownloadApiKey ? (
@@ -200,86 +227,14 @@ export function SettingsScreen({ onLogout, onShowSplash }: SettingsScreenProps) 
           ) : null}
         </View>
 
-        {/* ── Audio Engine & Playback ── */}
-        <Text style={styles.sectionHeader}>PLAYBACK & AUDIO</Text>
-        <View style={styles.card}>
-          <View style={styles.infoRow}>
-            <View style={styles.infoLeft}>
-              <Text style={styles.infoLabel}>Audio Engine</Text>
-              <Text style={styles.infoValue}>ExoPlayer / CoreAudio Low-Latency</Text>
-            </View>
-            <View style={styles.cyanBadge}>
-              <Text style={styles.cyanBadgeText}>Active</Text>
-            </View>
-          </View>
-
-          <View style={styles.divider} />
-
-          <View style={styles.infoRow}>
-            <View style={styles.infoLeft}>
-              <Text style={styles.infoLabel}>Background Audio</Text>
-              <Text style={styles.infoValue}>Lockscreen controls & ducking</Text>
-            </View>
-            <View style={styles.cyanBadge}>
-              <Text style={styles.cyanBadgeText}>On</Text>
-            </View>
-          </View>
-
-          <View style={styles.divider} />
-
-          <View style={styles.infoRow}>
-            <View style={styles.infoLeft}>
-              <Text style={styles.infoLabel}>Waveform Visualizer</Text>
-              <Text style={styles.infoValue}>Dynamic deterministic song fingerprinting</Text>
-            </View>
-            <View style={styles.cyanBadge}>
-              <Text style={styles.cyanBadgeText}>Active</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* ── App Info ── */}
-        <Text style={styles.sectionHeader}>ABOUT</Text>
-        <View style={styles.card}>
-          <View style={styles.infoRow}>
-            <View style={styles.infoLeft}>
-              <Text style={styles.infoLabel}>NightWrapUp Mobile</Text>
-              <Text style={styles.infoValue}>Version 1.0.0 (Cyberpunk Edition)</Text>
-            </View>
-          </View>
-
-          {onShowSplash && (
-            <>
-              <View style={styles.divider} />
-              <Pressable
-                style={({ pressed }) => [styles.actionButton, pressed && styles.actionButtonPressed]}
-                onPress={onShowSplash}
-              >
-                <View style={styles.actionLeft}>
-                  <View style={styles.actionIconWrap}>
-                    <Text style={styles.actionIcon}>✨</Text>
-                  </View>
-                  <View>
-                    <Text style={styles.actionTitle}>Replay Animated Splash</Text>
-                    <Text style={styles.actionSubtitle}>Preview startup animation sequence</Text>
-                  </View>
-                </View>
-                <Text style={styles.actionChevron}>›</Text>
-              </Pressable>
-            </>
-          )}
-        </View>
-
-        {/* ── Sign Out ── */}
         <Pressable
           style={({ pressed }) => [styles.logoutButton, pressed && styles.logoutButtonPressed]}
           onPress={onLogout}
         >
-          <Text style={styles.logoutIcon}>🚪</Text>
-          <Text style={styles.logoutText}>Sign Out from Device</Text>
+          <Text style={styles.logoutText}>Sign out</Text>
         </Pressable>
 
-        <View style={{ height: 40 }} />
+        <View style={styles.bottomSpacer} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -289,6 +244,9 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
     backgroundColor: '#030914',
+  },
+  scrollView: {
+    flex: 1,
   },
   topBar: {
     flexDirection: 'row',
@@ -358,6 +316,7 @@ const styles = StyleSheet.create({
   content: {
     paddingHorizontal: 20,
     paddingTop: 20,
+    paddingBottom: 112,
   },
   sectionHeader: {
     color: '#00e5ff',
@@ -375,33 +334,6 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 16,
   },
-  sessionStatusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 4,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#00e5ff',
-    shadowColor: '#00e5ff',
-    shadowOpacity: 0.8,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  sessionStatusText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  sessionDescription: {
-    color: '#7b95b0',
-    fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 14,
-  },
   actionButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -417,46 +349,15 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 229, 255, 0.12)',
     borderColor: '#00e5ff',
   },
-  actionLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  actionIconWrap: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
-    backgroundColor: 'rgba(0, 229, 255, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionIcon: {
-    fontSize: 15,
-  },
   actionTitle: {
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '700',
   },
-  actionSubtitle: {
-    color: '#00e5ff',
-    fontSize: 11,
-    marginTop: 2,
-    fontWeight: '500',
-  },
   actionChevron: {
     color: '#00e5ff',
     fontSize: 20,
     fontWeight: '600',
-  },
-  infoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  infoLeft: {
-    flex: 1,
   },
   infoLabel: {
     color: '#ffffff',
@@ -517,6 +418,21 @@ const styles = StyleSheet.create({
   downloadApiKeyButtonPressed: {
     opacity: 0.8,
   },
+  queueRetryButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 40,
+    marginTop: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 229, 255, 0.4)',
+    backgroundColor: '#07172b',
+  },
+  queueRetryText: {
+    color: '#00e5ff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   downloadApiKeyMessage: {
     color: '#34d399',
     fontSize: 12,
@@ -524,24 +440,6 @@ const styles = StyleSheet.create({
   },
   downloadApiKeyMessageError: {
     color: '#fb7185',
-  },
-  cyanBadge: {
-    backgroundColor: 'rgba(0, 229, 255, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 229, 255, 0.35)',
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  cyanBadgeText: {
-    color: '#00e5ff',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  divider: {
-    height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    marginVertical: 12,
   },
   logoutButton: {
     flexDirection: 'row',
@@ -558,12 +456,12 @@ const styles = StyleSheet.create({
   logoutButtonPressed: {
     backgroundColor: 'rgba(255, 80, 80, 0.2)',
   },
-  logoutIcon: {
-    fontSize: 16,
-  },
   logoutText: {
     color: '#ff6b6b',
     fontSize: 15,
     fontWeight: '700',
+  },
+  bottomSpacer: {
+    height: 8,
   },
 });
