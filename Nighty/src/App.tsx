@@ -967,6 +967,8 @@ export default function App() {
           : 'The song import failed.';
       if (requestId === downloadEngineRequestIdRef.current) {
         setDownloadEngineRequestStatus({ state: 'failed', message });
+      } else {
+        setError(`Background import failed: ${message}`);
       }
     } finally {
       if (requestId === downloadEngineRequestIdRef.current) {
