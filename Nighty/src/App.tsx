@@ -91,7 +91,7 @@ export default function App() {
   const lastTrackIdRef = useRef<string | null>(null);
   const userPauseIntentRef = useRef(false);
   const downloadEngineRequestIdRef = useRef(0);
-  const downloadEngineInFlightRef = useRef(false);
+  const shareImportInFlightRef = useRef(false);
   const pendingTrimDownloadRef = useRef<LocalDownload | null>(null);
   const videoTrimLoadErrorRef = useRef<string | null>(null);
 
@@ -889,20 +889,20 @@ export default function App() {
     method: 'server' | 'local',
   ) => {
     const youtubeUrl = sharedYoutubeUrl;
-    if (!youtubeUrl || downloadEngineInFlightRef.current) {
+    if (!youtubeUrl || shareImportInFlightRef.current) {
       return;
     }
 
     const requestId = ++downloadEngineRequestIdRef.current;
-    downloadEngineInFlightRef.current = true;
+    shareImportInFlightRef.current = true;
     setIsSavingSharedSong(true);
     setError('');
     setDownloadEngineRequestStatus({
       state: 'pending',
       message:
         method === 'local'
-          ? 'Checking the phone’s local download server.'
-          : 'Starting the server-side download.',
+          ? 'Checking local server…'
+          : 'Starting server download…',
     });
 
     try {
@@ -911,7 +911,7 @@ export default function App() {
 
       if (method === 'local') {
         if (!(await checkDownloadEngineHealth())) {
-          throw new Error('Start the local server first, then try downloading locally again.');
+          throw new Error('Start the local server first.');
         }
         result = await importYoutubeSongToLibrary(libraryId, youtubeUrl, (message) => {
           if (requestId === downloadEngineRequestIdRef.current) {
@@ -921,10 +921,6 @@ export default function App() {
         song = result.song;
       } else {
         song = await saveSongToLibrary(libraryId, youtubeUrl);
-      }
-
-      if (requestId !== downloadEngineRequestIdRef.current) {
-        return;
       }
 
       const librarySongs = songsByLibrary[libraryId] ?? [];
@@ -947,27 +943,23 @@ export default function App() {
             library._id === libraryId
               ? {
                   ...library,
-                  songCount: Math.max(library.songCount ?? 0, librarySongs.length + 1),
+                  songCount: (library.songCount ?? 0) + 1,
                 }
               : library,
           ),
         );
       }
-      setSelectedLibraryId(libraryId);
+      if (requestId === downloadEngineRequestIdRef.current) {
+        setSelectedLibraryId(libraryId);
+      }
 
       const message =
-        method === 'server'
-          ? `Added “${song.title}” using the server-side download.`
-          : result && !result.alreadySaved
-            ? `Added “${song.title}” · MP3 HTTP ${result.mp3Download.statusCode} · ${(
-                result.mp3Download.size /
-                (1024 * 1024)
-              ).toFixed(2)} MB`
-            : 'Already saved in this library. No MP3 upload was needed.';
-      setDownloadEngineRequestStatus({
-        state: 'downloaded',
-        message,
-      });
+        method === 'local' && result?.alreadySaved
+          ? 'Already in library.'
+          : 'Added to library.';
+      if (requestId === downloadEngineRequestIdRef.current) {
+        setDownloadEngineRequestStatus({ state: 'downloaded', message });
+      }
     } catch (downloadError) {
       const message =
         downloadError instanceof Error
@@ -977,24 +969,21 @@ export default function App() {
         setDownloadEngineRequestStatus({ state: 'failed', message });
       }
     } finally {
-      setIsSavingSharedSong(false);
-      downloadEngineInFlightRef.current = false;
-      if (requestId !== downloadEngineRequestIdRef.current) {
-        setDownloadEngineRequestStatus({
-          state: 'idle',
-          message: 'Ready to download and add the current shared URL.',
-        });
+      if (requestId === downloadEngineRequestIdRef.current) {
+        shareImportInFlightRef.current = false;
+        setIsSavingSharedSong(false);
       }
     }
   };
 
   useEffect(() => {
     downloadEngineRequestIdRef.current += 1;
-    setDownloadEngineRequestStatus((current) =>
-      current.state === 'pending'
-        ? { state: 'pending', message: 'Finishing the previous MP3 request…' }
-        : { state: 'idle', message: 'Ready to download and add the shared song.' },
-    );
+    shareImportInFlightRef.current = false;
+    setIsSavingSharedSong(false);
+    setDownloadEngineRequestStatus({
+      state: 'idle',
+      message: 'Ready to download and add the shared song.',
+    });
   }, [sharedYoutubeUrl]);
 
   const dismissSharedSong = () => {

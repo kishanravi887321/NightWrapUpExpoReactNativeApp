@@ -278,7 +278,7 @@ export function LibraryScreen({
           <View style={styles.shareModalCard}>
             <Text style={styles.shareModalTitle}>Save to library</Text>
             <Text style={styles.shareModalDescription}>
-              Choose a library for the shared song.
+              Choose a library.
             </Text>
 
             <ScrollView
@@ -343,10 +343,13 @@ export function LibraryScreen({
                 }
               }}
             >
-              <Text style={styles.shareSaveText}>
-                {downloadEngineRequestStatus.state === 'downloaded'
-                  ? 'Added to library'
-                  : 'Download on server & add'}
+              <Text
+                style={[
+                  styles.shareSaveText,
+                  !canStartSharedSong && styles.shareSaveTextDisabled,
+                ]}
+              >
+                Server download
               </Text>
             </Pressable>
             <Pressable
@@ -363,30 +366,36 @@ export function LibraryScreen({
                 }
               }}
             >
-              <Text style={[styles.shareSaveText, styles.shareSaveLocalText]}>
-                {downloadEngineRequestStatus.state === 'downloaded'
-                  ? 'Added to library'
-                  : 'Download locally & add'}
+              <Text
+                style={[
+                  styles.shareSaveText,
+                  styles.shareSaveLocalText,
+                  !canStartSharedSong && styles.shareSaveTextDisabled,
+                ]}
+              >
+                Local download
               </Text>
             </Pressable>
-            <Text
-              accessibilityLiveRegion="polite"
-              style={[
-                styles.songImportStatus,
-                downloadEngineRequestStatus.state === 'downloaded' &&
-                  styles.songImportStatusSuccess,
-                downloadEngineRequestStatus.state === 'failed' &&
-                  styles.songImportStatusError,
-              ]}
-            >
-              {downloadEngineRequestStatus.message}
-            </Text>
-
             {!isSavingSharedSong && (
-              <Pressable style={styles.shareCancelButton} onPress={onDismissSharedSong}>
-                <Text style={styles.shareCancelText}>Cancel</Text>
-              </Pressable>
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.songImportStatus,
+                  downloadEngineRequestStatus.state === 'downloaded' &&
+                    styles.songImportStatusSuccess,
+                  downloadEngineRequestStatus.state === 'failed' &&
+                    styles.songImportStatusError,
+                ]}
+              >
+                {downloadEngineRequestStatus.message}
+              </Text>
             )}
+
+            <Pressable style={styles.shareCancelButton} onPress={onDismissSharedSong}>
+              <Text style={styles.shareCancelText}>
+                {isSavingSharedSong ? 'Continue in background' : 'Cancel'}
+              </Text>
+            </Pressable>
           </View>
         </View>
       </Modal>
@@ -856,6 +865,9 @@ const styles = StyleSheet.create({
     color: '#030914',
     fontSize: 16,
     fontWeight: '800',
+  },
+  shareSaveTextDisabled: {
+    color: '#7b95b0',
   },
   shareSavingStatus: {
     alignItems: 'center',

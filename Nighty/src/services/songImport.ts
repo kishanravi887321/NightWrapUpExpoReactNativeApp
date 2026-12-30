@@ -24,7 +24,7 @@ export const importYoutubeSongToLibrary = async (
   youtubeUrl: string,
   onProgress: SongImportProgress,
 ): Promise<YoutubeSongImportResult> => {
-  onProgress('Preparing the song and requesting a signed upload.');
+  onProgress('Preparing…');
   const preparation = await prepareMobileSongUpload(libraryId, youtubeUrl);
 
   if (preparation.alreadySaved) {
@@ -46,10 +46,10 @@ export const importYoutubeSongToLibrary = async (
     throw new Error('The API response is missing signed upload details.');
   }
 
-  onProgress('Downloading the MP3 from the phone’s local download service.');
+  onProgress('Downloading…');
   const mp3Download = await downloadYoutubeMp3(youtubeUrl);
 
-  onProgress('Uploading the MP3 directly to Cloudinary.');
+  onProgress('Uploading…');
   await uploadSignedCloudinaryAsset(
     upload,
     mp3Download.fileUri,
@@ -57,7 +57,7 @@ export const importYoutubeSongToLibrary = async (
     'Could not upload the MP3 to Cloudinary.',
   );
 
-  onProgress('Verifying the upload and completing the song in NightWrapUp.');
+  onProgress('Finishing…');
   const song = await completeMobileSongUpload(preparation.songId);
 
   return { song, alreadySaved: false, mp3Download };
