@@ -143,7 +143,9 @@ export function TracksScreen({
           <View style={styles.topBarIcon}>
             <Text style={styles.topBarIconText}>♫</Text>
           </View>
-          <Text style={styles.topBarTitle}>NightWrapUp</Text>
+          <Text style={styles.topBarTitle} numberOfLines={1}>
+            NightWrapUp
+          </Text>
         </View>
 
         <View style={styles.topBarActions}>
@@ -392,11 +394,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
+    minWidth: 0,
   },
   topBarActions: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   topBarIcon: {
     width: 38,
@@ -421,6 +426,7 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
     letterSpacing: 0.5,
+    flexShrink: 1,
   },
   trackHeader: {
     flexDirection: 'row',
@@ -452,7 +458,7 @@ const styles = StyleSheet.create({
   createButton: {
     backgroundColor: '#00e5ff',
     borderRadius: 20,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     paddingVertical: 9,
     shadowColor: '#00e5ff',
     shadowOpacity: 0.35,
