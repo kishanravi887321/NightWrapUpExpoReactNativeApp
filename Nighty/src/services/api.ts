@@ -1,7 +1,30 @@
 import * as SecureStore from 'expo-secure-store';
+import { File } from 'expo-file-system';
 import { ApiEnvelope, ApiLibrary, ApiSong, MobileLoginResponse } from '../types/api';
 
 export const API_BASE_URL = 'https://apinightwrapup.ziax.online/api';
+
+export type CloudinarySignedUpload = {
+  uploadUrl: string;
+  apiKey: string;
+  timestamp: number;
+  publicId: string;
+  signature: string;
+  resourceType?: string;
+};
+
+export type MobileSongUploadPreparation = {
+  songId: string;
+  metadata: {
+    youtubeVideoId?: string;
+    title: string;
+    channelName?: string;
+    thumbnail?: string;
+  };
+  cloudinaryUpload: CloudinarySignedUpload;
+  alreadySaved: boolean;
+  song?: ApiSong;
+};
 
 const STORAGE_KEYS = {
   accessToken: 'nightwrapup_access_token',
@@ -66,7 +89,11 @@ export const refreshSession = async (): Promise<boolean> => {
   }
 };
 
-export const requestWithAuth = async <T>(path: string, options: RequestInit = {}): Promise<T> => {
+export const requestWithAuth = async <T>(
+  path: string,
+  options: RequestInit = {},
+  logPayload = true,
+): Promise<T> => {
   const execute = async (token?: string | null): Promise<Response> => {
     const headers = new Headers(options.headers ?? {});
     headers.set('Accept', 'application/json');
@@ -100,7 +127,9 @@ export const requestWithAuth = async <T>(path: string, options: RequestInit = {}
 
   const payload = await readJson<T | ApiEnvelope<T> | T[]>(response);
   console.warn(`[NightWrapUp API] RESPONSE ${response.status} ${path}`);
-  logApiPayload(`DATA ${path}`, payload);
+  if (logPayload) {
+    logApiPayload(`DATA ${path}`, payload);
+  }
 
   if (!response.ok) {
     const message =
@@ -158,11 +187,87 @@ export const createLibrary = async (name: string, description?: string): Promise
 export const fetchSongsForLibrary = async (libraryId: string): Promise<ApiSong[]> =>
   requestWithAuth<ApiSong[]>(`/libraries/${encodeURIComponent(libraryId)}/songs`);
 
-export const saveSongToLibrary = async (libraryId: string, youtubeUrl: string): Promise<ApiSong> =>
-  requestWithAuth<ApiSong>(`/libraries/${encodeURIComponent(libraryId)}/songs`, {
-    method: 'PUT',
-    body: JSON.stringify({ youtubeUrl: youtubeUrl.trim() }),
+export const prepareMobileSongUpload = async (
+  libraryId: string,
+  youtubeUrl: string,
+): Promise<MobileSongUploadPreparation> =>
+  requestWithAuth<MobileSongUploadPreparation>(
+    `/mobile/libraries/${encodeURIComponent(libraryId)}/songs/upload`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ youtubeUrl: youtubeUrl.trim() }),
+    },
+    false,
+  );
+
+export const uploadSignedCloudinaryAsset = async (
+  upload: CloudinarySignedUpload,
+  fileUri: string,
+  fileName: string,
+  fallbackErrorMessage: string,
+): Promise<void> => {
+  const formData = new FormData();
+  formData.append('file', new File(fileUri), fileName);
+  formData.append('api_key', upload.apiKey);
+  formData.append('timestamp', String(upload.timestamp));
+  formData.append('public_id', upload.publicId);
+  formData.append('signature', upload.signature);
+
+  const response = await fetch(upload.uploadUrl, {
+    method: 'POST',
+    body: formData,
   });
+  const payload = await readJson<{
+    public_id?: string;
+    error?: { message?: string };
+  }>(response);
+
+  if (!response.ok) {
+    throw new Error(
+      payload?.error?.message ?? `${fallbackErrorMessage} (HTTP ${response.status}).`,
+    );
+  }
+  if (payload?.public_id !== upload.publicId) {
+    throw new Error('Cloudinary returned an unexpected public ID for the uploaded file.');
+  }
+
+  console.info('[Cloudinary] Signed upload completed', {
+    status: response.status,
+    publicId: upload.publicId,
+  });
+};
+
+export const completeMobileSongUpload = async (songId: string): Promise<ApiSong> =>
+  requestWithAuth<ApiSong>(
+    `/mobile/songs/${encodeURIComponent(songId)}/audio-upload/complete`,
+    { method: 'POST' },
+  );
+
+export const replaceSongAudio = async (
+  songId: string,
+  audioUri: string,
+  durationSeconds: number,
+): Promise<ApiSong> => {
+  const upload = await requestWithAuth<CloudinarySignedUpload>(
+    `/mobile/songs/${encodeURIComponent(songId)}/audio-upload`,
+    { method: 'POST' },
+    false,
+  );
+  await uploadSignedCloudinaryAsset(
+    upload,
+    audioUri,
+    'trimmed.m4a',
+    'Could not upload the trimmed audio to Cloudinary.',
+  );
+
+  return requestWithAuth<ApiSong>(`/mobile/songs/${encodeURIComponent(songId)}/audio`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      publicId: upload.publicId,
+      duration: durationSeconds,
+    }),
+  });
+};
 
 export const deleteSongFromLibrary = async (
   songId: string,
