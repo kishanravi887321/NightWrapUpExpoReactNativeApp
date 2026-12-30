@@ -8,7 +8,27 @@ Expo React Native app powered by TypeScript.
 npm start
 ```
 
-Then scan the QR code with Expo Go, or press `w` for web, `a` for Android, or `i` for iOS.
+Then scan the QR code with Expo Go for Expo Go-compatible features, or press `w` for web, `a` for Android, or `i` for iOS. Native modules such as audio trimming require a development build.
+
+## Import a shared song
+
+On Android, run the download service on the same phone at `http://127.0.0.1:53781`. Save its API key in **Settings → Download Engine**; the app stores it in SecureStore and sends it only to the local `/mp3` endpoint.
+
+When a shared YouTube URL is added to a library, the app requests signed upload details from NightWrapUp, downloads the MP3 from the phone-local service, uploads the file directly to Cloudinary, and calls NightWrapUp's completion endpoint. If the song is already saved, the app skips the download and upload. The authenticated NightWrapUp token is never sent to Cloudinary.
+
+Use this flow only for videos you own or are authorized to download.
+
+## Cut a downloaded song
+
+On iOS or Android, download a song, open it in **Offline**, and long-press the song to open the waveform editor. Save a selected section to replace that song's Cloudinary audio and local download.
+
+Audio cutting uses native code and is not available in Expo Go or web. The app requests a signed Cloudinary upload from `POST /api/mobile/songs/:songId/audio-upload`, uploads the M4A clip directly to Cloudinary, then calls the authenticated `PUT /api/mobile/songs/:songId/audio` endpoint to replace the audio fields for that existing song ID. Cloudinary secrets remain on the server. Deploy the server changes, then build and install a native app:
+
+```bash
+npx eas build --profile preview --platform android
+```
+
+For iOS, use an EAS iOS build or build locally on macOS.
 
 ## Available scripts
 

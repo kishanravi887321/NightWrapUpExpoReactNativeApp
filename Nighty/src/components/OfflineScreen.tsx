@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -12,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { LocalDownload } from '../services/localDownloads';
 import { BottomSheetPlayer } from './BottomSheetPlayer';
 import { SongItem } from '../types/api';
+import { BackendStatusIndicator } from './BackendStatusIndicator';
 
 const MINI_HEIGHT = 64;
 
@@ -19,6 +21,8 @@ type OfflineScreenProps = {
   downloads: Record<string, LocalDownload>;
   playingSongId: string | null;
   onPlay: (download: LocalDownload) => void;
+  onCut: (download: LocalDownload) => void;
+  cuttingSongId: string | null;
   onRemove: (songId: string) => void;
   isPlaying: boolean;
   currentTime: number;
@@ -33,6 +37,8 @@ export function OfflineScreen({
   downloads,
   playingSongId,
   onPlay,
+  onCut,
+  cuttingSongId,
   onRemove,
   isPlaying,
   currentTime,
@@ -108,8 +114,11 @@ export function OfflineScreen({
           </View>
         </View>
 
-        <View style={styles.cyanBadge}>
-          <Text style={styles.cyanBadgeText}>OFFLINE</Text>
+        <View style={styles.topBarActions}>
+          <BackendStatusIndicator />
+          <View style={styles.cyanBadge}>
+            <Text style={styles.cyanBadgeText}>OFFLINE</Text>
+          </View>
         </View>
       </View>
 
@@ -152,6 +161,7 @@ export function OfflineScreen({
                   {/* Song Details */}
                   <Pressable
                     style={styles.songInfo}
+                    onLongPress={Platform.OS === 'web' ? undefined : () => onCut(item)}
                     onPress={() => {
                       if (isItemActive) {
                         onTogglePlay();
@@ -172,8 +182,13 @@ export function OfflineScreen({
                     <View style={styles.badgeRow}>
                       <View style={[styles.statusDot, isItemActive && styles.statusDotActive]} />
                       <Text style={[styles.badgeText, isItemActive && styles.badgeTextActive]}>
-                        {isItemPlaying ? 'Playing locally' : isItemActive ? 'Paused locally' : 'Available offline'}
+                        {cuttingSongId === item.songId
+                          ? 'Editing / uploading…'
+                          : isItemPlaying ? 'Playing locally' : isItemActive ? 'Paused locally' : 'Available offline'}
                       </Text>
+                      {Platform.OS !== 'web' && cuttingSongId !== item.songId ? (
+                        <Text style={styles.cutHint}>· Hold to cut</Text>
+                      ) : null}
                     </View>
                   </Pressable>
 
@@ -309,6 +324,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     flex: 1,
+  },
+  topBarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   topBarIcon: {
     width: 40,
@@ -505,6 +525,11 @@ const styles = StyleSheet.create({
   badgeTextActive: {
     color: '#00e5ff',
     fontWeight: '700',
+  },
+  cutHint: {
+    color: '#00e5ff',
+    fontSize: 10,
+    fontWeight: '600',
   },
   playButton: {
     width: 40,

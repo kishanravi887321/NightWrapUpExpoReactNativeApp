@@ -45,7 +45,8 @@
         }
       ],
       "expo-share-intent",
-      "expo-splash-screen"
+      "expo-splash-screen",
+      "./plugins/withLoopbackNetworkSecurity"
     ],
     "extra": {
       "eas": {
