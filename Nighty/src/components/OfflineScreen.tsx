@@ -102,16 +102,6 @@ export function OfflineScreen({
           <View style={styles.topBarIcon}>
             <Text style={styles.topBarIconText}>♫</Text>
           </View>
-          <View style={styles.topBarInfo}>
-            <Text style={styles.topBarTitle} numberOfLines={1} ellipsizeMode="tail">
-              {selectedLibrary ? selectedLibrary.name : 'Offline Songs'}
-            </Text>
-            <Text style={styles.topBarSubtitle} numberOfLines={1} ellipsizeMode="tail">
-              {selectedLibrary
-                ? `${selectedLibrary.songs.length} downloaded`
-                : `${songs.length} downloaded across ${libraries.length} ${libraries.length === 1 ? 'library' : 'libraries'}`}
-            </Text>
-          </View>
         </View>
 
         <View style={styles.topBarActions}>
@@ -326,10 +316,6 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  topBarInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
   topBarActions: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -353,17 +339,6 @@ const styles = StyleSheet.create({
     color: '#030914',
     fontSize: 20,
     fontWeight: '900',
-  },
-  topBarTitle: {
-    color: '#ffffff',
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  topBarSubtitle: {
-    color: '#7b95b0',
-    fontSize: 12,
-    marginTop: 2,
   },
   cyanBadge: {
     backgroundColor: 'rgba(0, 229, 255, 0.12)',

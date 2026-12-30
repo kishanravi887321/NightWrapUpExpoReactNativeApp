@@ -11,6 +11,7 @@ export type CloudinarySignedUpload = {
   publicId: string;
   signature: string;
   resourceType?: string;
+  format?: string;
 };
 
 export type MobileSongUploadPreparation = {
@@ -240,6 +241,9 @@ export const uploadSignedCloudinaryAsset = async (
   formData.append('api_key', upload.apiKey);
   formData.append('timestamp', String(upload.timestamp));
   formData.append('public_id', upload.publicId);
+  if (upload.format) {
+    formData.append('format', upload.format);
+  }
   formData.append('signature', upload.signature);
 
   const response = await fetch(upload.uploadUrl, {
@@ -308,3 +312,17 @@ export const deleteSongFromLibrary = async (
       method: 'DELETE',
     },
   );
+
+export const renameSongInLibrary = async (
+  libraryId: string,
+  songId: string,
+  title: string,
+): Promise<void> => {
+  await requestWithAuth<unknown>(
+    `/mobile/libraries/${encodeURIComponent(libraryId)}/songs/${encodeURIComponent(songId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ title: title.trim() }),
+    },
+  );
+};
