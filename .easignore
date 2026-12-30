@@ -21,6 +21,12 @@
 **/.env.*
 **/.env*.local
 **/*.tsbuildinfo
+/Nighty/android
+/Nighty/ios
+/Nighty/node_modules
+/Nighty/.expo
+/Nighty/dist
+/Nighty/web-build
 **/android/
 **/ios/
 **/.claude/

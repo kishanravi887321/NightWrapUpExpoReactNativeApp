@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -63,6 +64,13 @@ type LibraryScreenProps = {
   isShuffle?: boolean;
   onToggleShuffle?: () => void;
   onDeleteSong?: (song: SongItem, libraryId: string) => void;
+  onRenameSong: (song: SongItem, libraryId: string, title: string) => Promise<void>;
+};
+
+type SongActionTarget = {
+  song: SongItem;
+  libraryId: string;
+  libraryName: string;
 };
 
 type SongRowItemProps = {
@@ -74,9 +82,9 @@ type SongRowItemProps = {
   downloadProgressText: string | null;
   canDownload: boolean;
   isDownloadDisabled: boolean;
-  onPress: () => void;
-  onLongPress?: () => void;
-  onDownloadPress: () => void;
+  onPress: (songId: string) => void;
+  onLongPress?: (song: SongItem) => void;
+  onDownloadPress: (song: SongItem) => void;
 };
 
 const SongRowItem = React.memo(function SongRowItem({
@@ -92,6 +100,8 @@ const SongRowItem = React.memo(function SongRowItem({
   onLongPress,
   onDownloadPress,
 }: SongRowItemProps) {
+  const longPressTriggered = useRef(false);
+
   return (
     <Pressable
       style={({ pressed }) => [
@@ -99,8 +109,20 @@ const SongRowItem = React.memo(function SongRowItem({
         active && styles.songRowActive,
         pressed && styles.songRowPressed,
       ]}
-      onPress={onPress}
-      onLongPress={onLongPress}
+      onPressIn={() => {
+        longPressTriggered.current = false;
+      }}
+      onPress={() => {
+        if (longPressTriggered.current) {
+          longPressTriggered.current = false;
+          return;
+        }
+        onPress(song._id);
+      }}
+      onLongPress={() => {
+        longPressTriggered.current = true;
+        onLongPress?.(song);
+      }}
       delayLongPress={350}
     >
       {/* Cover */}
@@ -157,7 +179,7 @@ const SongRowItem = React.memo(function SongRowItem({
           <Pressable
             style={styles.downloadButton}
             onPressIn={(event) => event.stopPropagation()}
-            onPress={onDownloadPress}
+            onPress={() => onDownloadPress(song)}
             disabled={isDownloadDisabled}
             accessibilityRole="button"
             accessibilityLabel={`Download ${song.title}`}
@@ -173,6 +195,80 @@ const SongRowItem = React.memo(function SongRowItem({
         ) : null}
       </View>
     </Pressable>
+  );
+});
+
+type SongListProps = {
+  songs: SongItem[];
+  activeSongId: string | null;
+  isPlaying: boolean;
+  localDownloads: Record<string, LocalDownload>;
+  downloadingSongId: string | null;
+  downloadProgress: number;
+  selectedLibrary: LibraryItem | null;
+  onSongPress: (songId: string) => void;
+  onSongLongPress: (song: SongItem) => void;
+  onDownloadSong: LibraryScreenProps['onDownloadSong'];
+};
+
+const SongList = React.memo(function SongList({
+  songs,
+  activeSongId,
+  isPlaying,
+  localDownloads,
+  downloadingSongId,
+  downloadProgress,
+  selectedLibrary,
+  onSongPress,
+  onSongLongPress,
+  onDownloadSong,
+}: SongListProps) {
+  const handleDownloadPress = React.useCallback(
+    (song: SongItem) => {
+      if (selectedLibrary) {
+        onDownloadSong(song, selectedLibrary._id, selectedLibrary.name);
+      }
+    },
+    [onDownloadSong, selectedLibrary],
+  );
+
+  if (songs.length === 0) {
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.emptyIcon}>🎵</Text>
+        <Text style={styles.emptyTitle}>No tracks</Text>
+        <Text style={styles.emptyText}>
+          This library is empty. Pull down to refresh.
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.songList}>
+      {songs.map((song) => {
+        const active = song._id === activeSongId;
+        const isDownloaded = Boolean(localDownloads[song._id]);
+        const isDownloading = downloadingSongId === song._id;
+        const progressText = isDownloading ? `${Math.round(downloadProgress * 100)}%` : null;
+
+        return (
+          <SongRowItem
+            key={song._id}
+            song={song}
+            active={active}
+            isPlaying={isPlaying}
+            isDownloaded={isDownloaded}
+            downloadProgressText={progressText}
+            canDownload={song.audioReady}
+            isDownloadDisabled={downloadingSongId !== null}
+            onPress={onSongPress}
+            onLongPress={onSongLongPress}
+            onDownloadPress={handleDownloadPress}
+          />
+        );
+      })}
+    </View>
   );
 });
 
@@ -212,40 +308,21 @@ export function LibraryScreen({
   isShuffle,
   onToggleShuffle,
   onDeleteSong,
+  onRenameSong,
 }: LibraryScreenProps) {
   const selectedLibrary =
     libraries.find((l) => l._id === selectedLibraryId) ?? null;
 
-  const handleConfirmDelete = (song: SongItem) => {
-    if (!selectedLibrary) return;
-    const libId = selectedLibrary._id;
-    const libName = selectedLibrary.name;
-
-    if (Platform.OS === 'web') {
-      const confirmed = window.confirm(`Delete "${song.title}" from ${libName}?`);
-      if (confirmed) {
-        onDeleteSong?.(song, libId);
-      }
-    } else {
-      Alert.alert(
-        'Delete Song',
-        `Are you sure you want to delete "${song.title}" from ${libName}?`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Delete',
-            style: 'destructive',
-            onPress: () => onDeleteSong?.(song, libId),
-          },
-        ],
-      );
-    }
-  };
   const [shareSelectedLibraryId, setShareSelectedLibraryId] = useState<string | null>(null);
   const [isCreateLibraryVisible, setIsCreateLibraryVisible] = useState(false);
   const [isMenuVisible, setIsMenuVisible] = useState(false);
   const [newLibraryName, setNewLibraryName] = useState('');
   const [newLibraryDescription, setNewLibraryDescription] = useState('');
+  const [songActionTarget, setSongActionTarget] = useState<SongActionTarget | null>(null);
+  const [renameTarget, setRenameTarget] = useState<SongActionTarget | null>(null);
+  const [renameTitle, setRenameTitle] = useState('');
+  const [renameSongError, setRenameSongError] = useState('');
+  const [isSavingSongRename, setIsSavingSongRename] = useState(false);
   const [collapsibleHeaderHeight, setCollapsibleHeaderHeight] = useState(0);
   const scrollY = useRef(new Animated.Value(0)).current;
   const shouldCollapseHeader = selectedSongs.length > 1;
@@ -253,6 +330,72 @@ export function LibraryScreen({
     Boolean(shareSelectedLibraryId) &&
     !isSavingSharedSong &&
     downloadEngineRequestStatus.state !== 'downloaded';
+
+  const handleConfirmDelete = (
+    song: SongItem,
+    libraryId: string,
+    libraryName: string,
+  ) => {
+
+    if (Platform.OS === 'web') {
+      const confirmed = window.confirm(`Delete "${song.title}" from ${libraryName}?`);
+      if (confirmed) {
+        onDeleteSong?.(song, libraryId);
+      }
+    } else {
+      Alert.alert(
+        'Delete Song',
+        `Are you sure you want to delete "${song.title}" from ${libraryName}?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete',
+            style: 'destructive',
+            onPress: () => onDeleteSong?.(song, libraryId),
+          },
+        ],
+      );
+    }
+  };
+
+  const handleSongLongPress = React.useCallback((song: SongItem) => {
+    if (selectedLibrary) {
+      setSongActionTarget({
+        song,
+        libraryId: selectedLibrary._id,
+        libraryName: selectedLibrary.name,
+      });
+    }
+  }, [selectedLibrary]);
+
+  const handleSaveSongRename = async () => {
+    if (!renameTarget) {
+      return;
+    }
+    const title = renameTitle.trim();
+    if (!title) {
+      setRenameSongError('Enter a song name.');
+      return;
+    }
+    if (title === renameTarget.song.title) {
+      setRenameTarget(null);
+      return;
+    }
+
+    setIsSavingSongRename(true);
+    setRenameSongError('');
+    try {
+      await onRenameSong(renameTarget.song, renameTarget.libraryId, title);
+      setRenameTarget(null);
+    } catch (renameError) {
+      setRenameSongError(
+        renameError instanceof Error ? renameError.message : 'Could not rename the song.',
+      );
+    } finally {
+      setIsSavingSongRename(false);
+    }
+  };
+
   const headerTranslateY = scrollY.interpolate({
     inputRange: [0, collapsibleHeaderHeight || 1],
     outputRange: [0, shouldCollapseHeader ? -(collapsibleHeaderHeight || 1) : 0],
@@ -267,6 +410,145 @@ export function LibraryScreen({
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style="light" />
+
+      <Modal
+        visible={Boolean(songActionTarget || renameTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          if (renameTarget) {
+            if (!isSavingSongRename) {
+              setRenameTarget(null);
+            }
+          } else {
+            setSongActionTarget(null);
+          }
+        }}
+      >
+        {renameTarget ? (
+          <KeyboardAvoidingView
+            style={styles.renameKeyboardAvoider}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          >
+            <View style={styles.renameModalBackdrop}>
+              <View style={styles.renameModalCard}>
+                <Text style={styles.shareModalTitle}>Rename song</Text>
+                <Text style={styles.renameCurrentLabel}>Current name</Text>
+                <Text style={styles.renameCurrentName} numberOfLines={2}>
+                  {renameTarget.song.title}
+                </Text>
+                <TextInput
+                  value={renameTitle}
+                  onChangeText={setRenameTitle}
+                  placeholder="New song name"
+                  placeholderTextColor="#60758b"
+                  autoCapitalize="sentences"
+                  autoCorrect={false}
+                  autoFocus
+                  returnKeyType="done"
+                  onSubmitEditing={() => void handleSaveSongRename()}
+                  maxLength={120}
+                  editable={!isSavingSongRename}
+                  selectTextOnFocus
+                  style={styles.createLibraryInput}
+                  accessibilityLabel="New song name"
+                />
+                {renameSongError ? (
+                  <Text style={styles.songRenameError} accessibilityLiveRegion="polite">
+                    {renameSongError}
+                  </Text>
+                ) : null}
+                <View style={styles.songRenameActions}>
+                  <Pressable
+                    style={[
+                      styles.shareCancelButton,
+                      styles.songRenameActionButton,
+                      isSavingSongRename && styles.songRenameActionDisabled,
+                    ]}
+                    disabled={isSavingSongRename}
+                    onPress={() => setRenameTarget(null)}
+                    accessibilityRole="button"
+                  >
+                    <Text style={styles.shareCancelText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.shareSaveButton,
+                      styles.songRenameActionButton,
+                      (!renameTitle.trim() || isSavingSongRename) &&
+                        styles.shareSaveButtonDisabled,
+                    ]}
+                    disabled={!renameTitle.trim() || isSavingSongRename}
+                    onPress={() => void handleSaveSongRename()}
+                    accessibilityRole="button"
+                  >
+                    {isSavingSongRename ? (
+                      <ActivityIndicator color="#030914" size="small" />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.shareSaveText,
+                          !renameTitle.trim() && styles.shareSaveTextDisabled,
+                        ]}
+                      >
+                        Save
+                      </Text>
+                    )}
+                  </Pressable>
+                </View>
+              </View>
+            </View>
+          </KeyboardAvoidingView>
+        ) : songActionTarget ? (
+          <View style={styles.songActionsBackdrop}>
+            <View style={styles.songActionsCard}>
+              <Text style={styles.shareModalTitle}>Song options</Text>
+              <Text style={styles.songActionsName} numberOfLines={1}>
+                {songActionTarget.song.title}
+              </Text>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.songActionButton,
+                  pressed && styles.songActionButtonPressed,
+                ]}
+                onPress={() => {
+                  setRenameTarget(songActionTarget);
+                  setRenameTitle(songActionTarget.song.title);
+                  setRenameSongError('');
+                  setSongActionTarget(null);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Rename ${songActionTarget.song.title}`}
+              >
+                <Text style={styles.songActionButtonText}>Rename song</Text>
+              </Pressable>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.songActionButton,
+                  styles.songDeleteActionButton,
+                  pressed && styles.songActionButtonPressed,
+                ]}
+                onPress={() => {
+                  const target = songActionTarget;
+                  setSongActionTarget(null);
+                  handleConfirmDelete(target.song, target.libraryId, target.libraryName);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Delete ${songActionTarget.song.title}`}
+              >
+                <Text style={styles.songDeleteActionText}>Delete song</Text>
+              </Pressable>
+              <Pressable
+                style={styles.shareCancelButton}
+                onPress={() => setSongActionTarget(null)}
+                accessibilityRole="button"
+              >
+                <Text style={styles.shareCancelText}>Cancel</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+      </Modal>
 
       <Modal
         visible={Boolean(sharedYoutubeUrl)}
@@ -635,45 +917,18 @@ export function LibraryScreen({
         }
       >
         {/* â”€â”€ Song List â”€â”€ */}
-        {selectedSongs.length === 0 ? (
-          <View style={styles.empty}>
-            <Text style={styles.emptyIcon}>🎵</Text>
-            <Text style={styles.emptyTitle}>No tracks</Text>
-            <Text style={styles.emptyText}>
-              This library is empty. Pull down to refresh.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.songList}>
-            {selectedSongs.map((song, i) => {
-              const active = song._id === activeTrack?._id;
-              const isDownloaded = Boolean(localDownloads[song._id]);
-              const isDownloading = downloadingSongId === song._id;
-              const progressText = isDownloading ? `${Math.round(downloadProgress * 100)}%` : null;
-
-              return (
-                <SongRowItem
-                  key={song._id}
-                  song={song}
-                  index={i}
-                  active={active}
-                  isPlaying={isPlaying}
-                  isDownloaded={isDownloaded}
-                  downloadProgressText={progressText}
-                  canDownload={song.audioReady}
-                  isDownloadDisabled={downloadingSongId !== null}
-                  onPress={() => onSongPress(song._id)}
-                  onLongPress={() => handleConfirmDelete(song)}
-                  onDownloadPress={() => {
-                    if (selectedLibrary) {
-                      onDownloadSong(song, selectedLibrary._id, selectedLibrary.name);
-                    }
-                  }}
-                />
-              );
-            })}
-          </View>
-        )}
+        <SongList
+          songs={selectedSongs}
+          activeSongId={activeTrack?._id ?? null}
+          isPlaying={isPlaying}
+          localDownloads={localDownloads}
+          downloadingSongId={downloadingSongId}
+          downloadProgress={downloadProgress}
+          selectedLibrary={selectedLibrary}
+          onSongPress={onSongPress}
+          onSongLongPress={handleSongLongPress}
+          onDownloadSong={onDownloadSong}
+        />
 
         {/* Bottom spacing for the bottom player */}
         <View style={{ height: MINI_HEIGHT + 24 }} />
@@ -725,6 +980,100 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 22,
     fontWeight: '800',
+  },
+  songActionsBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(1, 6, 14, 0.75)',
+  },
+  songActionsCard: {
+    backgroundColor: '#051120',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 24,
+    paddingBottom: 28,
+    borderTopWidth: 1.5,
+    borderTopColor: 'rgba(0, 229, 255, 0.25)',
+  },
+  songActionsName: {
+    color: '#7b95b0',
+    fontSize: 14,
+    marginTop: 6,
+    marginBottom: 12,
+  },
+  renameKeyboardAvoider: {
+    flex: 1,
+  },
+  renameModalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+    backgroundColor: 'rgba(1, 6, 14, 0.75)',
+  },
+  renameModalCard: {
+    width: '100%',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 229, 255, 0.25)',
+    backgroundColor: '#051120',
+    padding: 20,
+  },
+  renameCurrentLabel: {
+    color: '#7b95b0',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 14,
+  },
+  renameCurrentName: {
+    color: '#ffffff',
+    fontSize: 15,
+    fontWeight: '700',
+    marginTop: 4,
+  },
+  songRenameActionDisabled: {
+    opacity: 0.55,
+  },
+  songActionButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    marginTop: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 229, 255, 0.2)',
+    backgroundColor: '#07172b',
+  },
+  songActionButtonPressed: {
+    backgroundColor: '#0a1f38',
+  },
+  songActionButtonText: {
+    color: '#00e5ff',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  songDeleteActionButton: {
+    borderColor: 'rgba(251, 113, 133, 0.35)',
+    backgroundColor: '#16080e',
+  },
+  songDeleteActionText: {
+    color: '#fb7185',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  songRenameError: {
+    color: '#fb7185',
+    fontSize: 12,
+    marginTop: 8,
+  },
+  songRenameActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 12,
+  },
+  songRenameActionButton: {
+    flex: 1,
+    marginTop: 0,
   },
   shareModalDescription: {
     color: '#7b95b0',
