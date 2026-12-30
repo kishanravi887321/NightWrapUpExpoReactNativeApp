@@ -106,14 +106,12 @@ export function SettingsScreen({
           <View style={styles.topBarIcon}>
             <Text style={styles.topBarIconText}>♫</Text>
           </View>
-          <Text style={styles.topBarTitle}>NightWrapUp</Text>
+          <Text style={styles.topBarTitle} numberOfLines={1} ellipsizeMode="tail">
+            NightWrapUp
+          </Text>
         </View>
         <View style={styles.topBarActions}>
           <BackendStatusIndicator />
-          <View style={styles.settingsBadge}>
-            <Text style={styles.settingsBadgeIcon}>⚙</Text>
-            <Text style={styles.settingsBadgeText}>SETTINGS</Text>
-          </View>
         </View>
       </View>
 
@@ -252,6 +250,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
     paddingHorizontal: 16,
     paddingTop: 8,
     paddingBottom: 10,
@@ -259,11 +258,14 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(0, 229, 255, 0.12)',
   },
   topBarLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
   topBarActions: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -287,31 +289,12 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   topBarTitle: {
+    flexShrink: 1,
+    minWidth: 0,
     color: '#ffffff',
     fontSize: 18,
     fontWeight: '800',
     letterSpacing: 0.5,
-  },
-  settingsBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(0, 229, 255, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(0, 229, 255, 0.35)',
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  settingsBadgeIcon: {
-    color: '#00e5ff',
-    fontSize: 12,
-  },
-  settingsBadgeText: {
-    color: '#00e5ff',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.8,
   },
   content: {
     paddingHorizontal: 20,

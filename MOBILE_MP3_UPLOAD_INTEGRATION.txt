@@ -1,0 +1,148 @@
+NightWrapUp Mobile MP3 Upload Integration
+=========================================
+
+Overview
+--------
+The MP3 is uploaded directly from the mobile app to Cloudinary. Do not send
+the MP3 file through the NightWrapUp API; this avoids Vercel request-size
+limits. NightWrapUp provides a signed upload, fetches YouTube metadata, saves
+the song as pending, and verifies the uploaded Cloudinary MP3 before marking
+the song ready.
+
+Set these values in the mobile app:
+
+  API_BASE_URL   Your NightWrapUp API origin, with no trailing slash
+  ACCESS_TOKEN   The user's NightWrapUp access token
+  LIBRARY_ID     The library to save this song into
+  YOUTUBE_URL    The YouTube video URL
+  MP3_FILE       The local MP3 file selected or prepared by the app
+
+All NightWrapUp API calls below require:
+
+  Authorization: Bearer ACCESS_TOKEN
+
+
+Step 1: Prepare the song and request signed upload details
+---------------------------------------------------------
+
+Request:
+
+  POST API_BASE_URL/api/mobile/libraries/LIBRARY_ID/songs/upload
+  Content-Type: application/json
+  Authorization: Bearer ACCESS_TOKEN
+
+  {
+    "youtubeUrl": "https://www.youtube.com/watch?v=VIDEO_ID"
+  }
+
+Example:
+
+  curl -X POST \
+    "$API_BASE_URL/api/mobile/libraries/$LIBRARY_ID/songs/upload" \
+    -H "Authorization: Bearer $ACCESS_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d "{\"youtubeUrl\":\"$YOUTUBE_URL\"}"
+
+On success, the response contains:
+
+  data.songId
+  data.metadata.youtubeVideoId
+  data.metadata.title
+  data.metadata.channelName
+  data.metadata.thumbnail
+  data.cloudinaryUpload.uploadUrl
+  data.cloudinaryUpload.apiKey
+  data.cloudinaryUpload.timestamp
+  data.cloudinaryUpload.publicId
+  data.cloudinaryUpload.signature
+  data.cloudinaryUpload.resourceType
+  data.alreadySaved
+
+The title, channel name, and thumbnail come from YouTube metadata. If YouTube
+metadata cannot be fetched, the API uses its fallback values.
+
+If data.alreadySaved is true, the song already has ready audio in this
+library. Do not upload another MP3 or call the completion endpoint.
+
+
+Step 2: Upload the MP3 directly to Cloudinary
+---------------------------------------------
+
+Send a multipart/form-data POST request to data.cloudinaryUpload.uploadUrl.
+Use these exact Cloudinary form field names:
+
+  file       The MP3 file
+  api_key    data.cloudinaryUpload.apiKey
+  timestamp  data.cloudinaryUpload.timestamp
+  public_id  data.cloudinaryUpload.publicId
+  signature  data.cloudinaryUpload.signature
+
+Example:
+
+  curl -X POST "$CLOUDINARY_UPLOAD_URL" \
+    -F "file=@song.mp3;type=audio/mpeg" \
+    -F "api_key=$CLOUDINARY_API_KEY" \
+    -F "timestamp=$CLOUDINARY_TIMESTAMP" \
+    -F "public_id=$CLOUDINARY_PUBLIC_ID" \
+    -F "signature=$CLOUDINARY_SIGNATURE"
+
+Use the uploadUrl exactly as returned by the API. It already specifies the
+Cloudinary resource type. Do not send the NightWrapUp access token to
+Cloudinary. The Cloudinary API secret is never sent to the app.
+
+Continue only if Cloudinary returns a successful response. The asset must be
+available as an MP3 under the returned public_id.
+
+
+Step 3: Ask NightWrapUp to verify and finish saving the song
+-----------------------------------------------------------
+
+Request:
+
+  POST API_BASE_URL/api/mobile/songs/SONG_ID/audio-upload/complete
+  Authorization: Bearer ACCESS_TOKEN
+
+SONG_ID is data.songId from Step 1. No request body or file is needed.
+
+Example:
+
+  curl -X POST \
+    "$API_BASE_URL/api/mobile/songs/$SONG_ID/audio-upload/complete" \
+    -H "Authorization: Bearer $ACCESS_TOKEN"
+
+NightWrapUp checks that the signed Cloudinary asset belongs to this pending
+song and that it is an MP3. It then saves the Cloudinary URL, public ID, size,
+duration, and ready status to the song in MongoDB. The response contains the
+saved song.
+
+
+Mobile client pseudocode
+------------------------
+
+1. POST the YouTube URL to the prepare endpoint with the access token.
+2. If data.alreadySaved is true, use data.song and stop.
+3. Upload MP3_FILE to data.cloudinaryUpload.uploadUrl as multipart/form-data,
+   using the api_key, timestamp, public_id, and signature fields returned.
+4. If Cloudinary upload succeeds, POST to the completion endpoint using
+   data.songId and the access token.
+5. Use the song returned by the completion response.
+
+For React Native FormData, append the file and each Cloudinary field. Let the
+HTTP client set the multipart Content-Type boundary; do not set a bare
+"multipart/form-data" header manually.
+
+
+Errors and recovery
+------------------
+
+  400  Invalid library ID, missing YouTube URL, or invalid Cloudinary asset.
+  401  Missing, invalid, or expired NightWrapUp access token.
+  404  Library or song not found for the authenticated user.
+  409  The MP3 upload is not present in Cloudinary yet, or no pending upload
+       exists for the song.
+  502  NightWrapUp could not verify the Cloudinary asset.
+
+If Cloudinary upload fails, do not call the completion endpoint. Retry by
+requesting fresh signed upload details from the prepare endpoint, then upload
+using the newest returned fields. A signed upload is tied to its returned
+public_id and timestamp.

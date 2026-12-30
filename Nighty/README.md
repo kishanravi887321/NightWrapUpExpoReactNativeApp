@@ -16,7 +16,9 @@ On Android, run the download service on the same phone at `http://127.0.0.1:5378
 
 When a YouTube URL is shared, choose either server-side download (the existing `PUT /libraries/:libraryId/songs` route) or phone-local download. The local option checks `GET /health` first and asks you to start the local service if it is unavailable. For local downloads, the app requests signed upload details from NightWrapUp, downloads the MP3 from the phone-local service, uploads it directly to Cloudinary, and calls NightWrapUp's completion endpoint. If the song is already saved, the app skips the local download and upload. The authenticated NightWrapUp token is never sent to Cloudinary.
 
-An import can be sent to the background from its modal so another shared URL can be imported concurrently. Each import finishes independently.
+An import modal can be dismissed so another shared URL can be started; each import is tracked independently.
+
+After a local MP3 is downloaded, its Cloudinary upload is saved in a persistent on-device queue. Uploads start immediately and retry when the app is opened or returns to the foreground; failed items can be retried in Settings. This does not keep uploads running while Android has stopped the app. The MP3 is removed after successful completion.
 
 Use this flow only for videos you own or are authorized to download.
 

@@ -1,0 +1,190 @@
+PSYCHIC CARNIVAL DOWNLOAD API - BACKEND INTEGRATION GUIDE
+
+1. PURPOSE
+
+This service is a Node.js HTTP API for retrieving YouTube metadata and
+downloading MP3, video, or split-video ZIP files. A separate backend can call
+these endpoints and stream the binary response to its own client.
+
+The service uses yt-dlp and FFmpeg. It does not pass cookies to yt-dlp.
+YouTube may still reject a request, including with HTTP 403.
+
+
+2. START THE SERVICE
+
+Install the Node dependencies and update yt-dlp:
+
+    npm install
+    npm run update:ytdlp
+
+Configure the service's .env file:
+
+    API_KEY=<a randomly generated secret of at least 32 characters>
+    HOST=127.0.0.1
+    PORT=53781
+
+Keep .env private. Do not commit it or send API_KEY to a browser or mobile
+client. Start the API with:
+
+    npm start
+
+By default, the service is available at:
+
+    http://127.0.0.1:53781
+
+The app automatically runs yt-dlp from the project's .venv when available;
+activating the Python virtual environment is not required.
+
+
+3. NETWORK ACCESS
+
+127.0.0.1 is reachable only from the same device. This is appropriate for
+Postman on the phone and for a backend running on that same phone.
+
+A backend running on another computer or a cloud server cannot call the
+phone's 127.0.0.1 address. Remote access requires a deliberate network
+configuration. Do not bind to 0.0.0.0 or enable ALLOW_REMOTE_ACCESS on an
+untrusted network. For remote use, put the service behind HTTPS, restrict
+network access with a firewall, and protect the API key.
+
+
+4. ENDPOINTS
+
+GET /health
+    No authentication. Returns:
+
+    {"status":"ok"}
+
+GET /youtube/info?url=<URL-encoded-YouTube-URL>
+    No API key. Returns yt-dlp's video metadata as JSON.
+    Example:
+
+    GET http://127.0.0.1:53781/youtube/info?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DVIDEO_ID
+
+POST /mp3
+    Requires api_key and url in a JSON body. Returns an audio/mpeg file.
+    Videos 45 minutes or longer are rejected.
+
+POST /video/download
+    Requires api_key and url in a JSON body. Returns the video file.
+
+POST /split
+    Requires api_key, url, and interval in a JSON body. Returns a ZIP file of
+    clips. interval is the clip length in seconds. base_name is optional and
+    defaults to "clip". Videos over 3 hours and requests producing more than
+    500 clips are rejected.
+
+Example download request body:
+
+    {
+      "url": "https://www.youtube.com/watch?v=VIDEO_ID",
+      "api_key": "the API_KEY configured on the download service"
+    }
+
+Example split request body:
+
+    {
+      "url": "https://www.youtube.com/watch?v=VIDEO_ID",
+      "api_key": "the API_KEY configured on the download service",
+      "interval": 30,
+      "base_name": "clip"
+    }
+
+
+5. CALLING THE MP3 ENDPOINT FROM ANOTHER NODE.JS BACKEND
+
+Store these values in the integrating backend's private environment:
+
+    DOWNLOAD_ENGINE_URL=http://127.0.0.1:53781
+    DOWNLOAD_ENGINE_API_KEY=<the same secret configured as API_KEY>
+
+The following Express route forwards the MP3 response as a stream. The API
+key stays on the backend and is not exposed to browser code:
+
+    const { Readable } = require("node:stream");
+
+    app.post("/api/song", async (request, response, next) => {
+      try {
+        const upstream = await fetch(
+          `${process.env.DOWNLOAD_ENGINE_URL}/mp3`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              url: request.body.url,
+              api_key: process.env.DOWNLOAD_ENGINE_API_KEY
+            })
+          }
+        );
+
+        if (!upstream.ok) {
+          const errorBody = await upstream.json();
+          return response.status(upstream.status).json(errorBody);
+        }
+
+        response.status(upstream.status);
+        response.setHeader(
+          "Content-Type",
+          upstream.headers.get("content-type") || "audio/mpeg"
+        );
+        const disposition = upstream.headers.get("content-disposition");
+        if (disposition) {
+          response.setHeader("Content-Disposition", disposition);
+        }
+
+        Readable.fromWeb(upstream.body).pipe(response);
+      } catch (error) {
+        next(error);
+      }
+    });
+
+Validate request.body.url in the integrating backend before forwarding it.
+The example uses the Node.js built-in fetch and Readable.fromWeb APIs; Node.js
+20 or newer is recommended.
+
+If the integrating backend runs on a different device, DOWNLOAD_ENGINE_URL
+must be a securely reachable service address, not 127.0.0.1 on the phone.
+Do not expose the download service directly to the internet without HTTPS,
+firewall restrictions, and a deliberate authentication/network design.
+
+
+6. RESPONSES AND ERRORS
+
+Successful download endpoints return the media bytes with a download filename
+in Content-Disposition. A backend should stream the response instead of
+trying to parse it as JSON.
+
+Common errors:
+
+    400  Invalid YouTube URL, JSON, interval, or clip base name.
+    401  Missing or incorrect API key.
+    413  Request body exceeds the 16 KB limit.
+    422  MP3 duration or video metadata is not acceptable.
+    429  Rate limit exceeded.
+    502  yt-dlp, YouTube, or media processing failed.
+
+The API permits 10 requests per minute per client. Detailed internal failure
+messages are written to the service log; the HTTP error response is kept
+generic.
+
+
+7. POSTMAN SMOKE TEST
+
+Health:
+
+    GET http://127.0.0.1:53781/health
+
+MP3:
+
+    POST http://127.0.0.1:53781/mp3
+
+Select Body > raw > JSON:
+
+    {
+      "url": "https://www.youtube.com/watch?v=VIDEO_ID",
+      "api_key": "YOUR_API_KEY"
+    }
+
+Use Send and Download to save the binary MP3 response. Replace VIDEO_ID with
+a video you are authorized to download, and replace YOUR_API_KEY locally.
+Never paste a real API key into source control or a public client.
