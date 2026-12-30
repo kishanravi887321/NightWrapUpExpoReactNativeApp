@@ -94,6 +94,7 @@ export const prepareYoutubeSongUpload = async (
       ownerId,
       libraryId,
       youtubeUrl,
+      title: preparation.metadata.title,
       fileUri: mp3Download.fileUri,
       fileName: mp3Download.fileName,
       fileSize: mp3Download.size,

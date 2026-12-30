@@ -143,18 +143,20 @@ export function TracksScreen({
           <View style={styles.topBarIcon}>
             <Text style={styles.topBarIconText}>♫</Text>
           </View>
-          <Text style={styles.topBarTitle} numberOfLines={1}>
-            NightWrapUp
-          </Text>
         </View>
 
         <View style={styles.topBarActions}>
           <BackendStatusIndicator />
           <Pressable
-            style={({ pressed }) => [styles.createButton, pressed && styles.createButtonPressed]}
+            style={({ pressed }) => [
+              styles.createIconButton,
+              pressed && styles.createIconButtonPressed,
+            ]}
             onPress={openCreate}
+            accessibilityRole="button"
+            accessibilityLabel="Create a new track"
           >
-            <Text style={styles.createButtonText}>+ New track</Text>
+            <Text style={styles.createIconButtonText}>+</Text>
           </Pressable>
         </View>
       </View>
@@ -393,7 +395,6 @@ const styles = StyleSheet.create({
   topBarLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
     flex: 1,
     minWidth: 0,
   },
@@ -402,6 +403,25 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     flexShrink: 0,
+  },
+  createIconButton: {
+    width: 40,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(0, 229, 255, 0.45)',
+    borderRadius: 12,
+    backgroundColor: 'rgba(0, 229, 255, 0.1)',
+  },
+  createIconButtonPressed: {
+    opacity: 0.7,
+  },
+  createIconButtonText: {
+    color: '#00e5ff',
+    fontSize: 25,
+    lineHeight: 29,
+    fontWeight: '700',
   },
   topBarIcon: {
     width: 38,
@@ -420,13 +440,6 @@ const styles = StyleSheet.create({
     color: '#030914',
     fontSize: 20,
     fontWeight: '900',
-  },
-  topBarTitle: {
-    color: '#ffffff',
-    fontSize: 18,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-    flexShrink: 1,
   },
   trackHeader: {
     flexDirection: 'row',
@@ -454,25 +467,6 @@ const styles = StyleSheet.create({
     textShadowColor: 'rgba(0, 229, 255, 0.5)',
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 6,
-  },
-  createButton: {
-    backgroundColor: '#00e5ff',
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    shadowColor: '#00e5ff',
-    shadowOpacity: 0.35,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  createButtonPressed: {
-    opacity: 0.85,
-  },
-  createButtonText: {
-    color: '#030914',
-    fontSize: 13,
-    fontWeight: '800',
-    letterSpacing: 0.3,
   },
   listContent: {
     paddingHorizontal: 20,
