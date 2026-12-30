@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   ActivityIndicator,
   Linking,
   Pressable,
@@ -17,21 +18,43 @@ import {
   removeStoredDownloadEngineApiKey,
   storeDownloadEngineApiKey,
 } from '../services/downloadEngine';
+import type { SongUploadQueueEntry } from '../services/songUploadQueue';
 
 type SettingsScreenProps = {
   onLogout: () => void;
   pendingUploadCount: number;
+  pendingUploads: SongUploadQueueEntry[];
   pendingUploadError: string;
   isProcessingUploads: boolean;
+  activeUploadId: string | null;
+  activeUploadMessage: string;
   onRetryUploads: () => void;
+  onRetryUpload: (jobId: string) => void;
+  onDeleteUpload: (jobId: string) => void;
+};
+
+const getQueuedSongTitle = (entry: SongUploadQueueEntry): string => {
+  if (entry.title?.trim()) {
+    return entry.title.trim();
+  }
+
+  const videoId = entry.youtubeUrl.match(
+    /(?:youtu\.be\/|youtube\.com\/(?:shorts\/|embed\/|live\/)|[?&]v=)([A-Za-z0-9_-]{11})/i,
+  )?.[1];
+  return videoId ? `YouTube song · ${videoId}` : entry.fileName;
 };
 
 export function SettingsScreen({
   onLogout,
   pendingUploadCount,
+  pendingUploads,
   pendingUploadError,
   isProcessingUploads,
+  activeUploadId,
+  activeUploadMessage,
   onRetryUploads,
+  onRetryUpload,
+  onDeleteUpload,
 }: SettingsScreenProps) {
   const [downloadApiKey, setDownloadApiKey] = useState('');
   const [hasStoredDownloadApiKey, setHasStoredDownloadApiKey] = useState(false);
@@ -96,6 +119,22 @@ export function SettingsScreen({
     }
   };
 
+  const confirmRemoveQueuedUpload = (entry: SongUploadQueueEntry) => {
+    const title = getQueuedSongTitle(entry);
+    Alert.alert(
+      'Remove queued song?',
+      `Remove "${title}" from the upload queue and delete its local audio file?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => onDeleteUpload(entry.id),
+        },
+      ],
+    );
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <StatusBar style="light" />
@@ -138,12 +177,85 @@ export function SettingsScreen({
               <Text style={styles.infoLabel}>
                 {pendingUploadCount} pending
               </Text>
-              <Text style={styles.infoValue}>Uploads resume when the app opens.</Text>
+              <Text style={styles.infoValue}>
+                Songs upload automatically. Use Upload now to prioritize one.
+              </Text>
               {pendingUploadError ? (
                 <Text style={[styles.infoValue, styles.downloadApiKeyMessageError]}>
                   {pendingUploadError}
                 </Text>
               ) : null}
+              <View style={styles.queueList}>
+                {pendingUploads.map((entry) => {
+                  const isActive = activeUploadId === entry.id;
+                  const title = getQueuedSongTitle(entry);
+                  const status = isActive
+                    ? activeUploadMessage || 'Uploading…'
+                    : entry.status === 'failed'
+                      ? 'Upload failed'
+                      : entry.stage === 'uploaded'
+                        ? 'Finishing upload'
+                        : entry.stage === 'uploading'
+                          ? 'Waiting to resume'
+                          : 'Waiting to upload';
+
+                  return (
+                    <View key={entry.id} style={styles.queueEntry}>
+                      <Text style={styles.queueEntryTitle} numberOfLines={1}>
+                        {title}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.queueEntryStatus,
+                          entry.status === 'failed' && styles.downloadApiKeyMessageError,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {status}
+                      </Text>
+                      {entry.status === 'failed' && entry.lastError ? (
+                        <Text style={styles.queueEntryError} numberOfLines={2}>
+                          {entry.lastError}
+                        </Text>
+                      ) : null}
+                      <View style={styles.queueEntryActions}>
+                        <Pressable
+                          style={({ pressed }) => [
+                            styles.queueSongButton,
+                            isActive && styles.downloadApiKeyButtonDisabled,
+                            pressed && !isActive && styles.downloadApiKeyButtonPressed,
+                          ]}
+                          disabled={isActive}
+                          onPress={() => onRetryUpload(entry.id)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Upload ${title} now`}
+                        >
+                          {isActive ? (
+                            <ActivityIndicator color="#00e5ff" size="small" />
+                          ) : (
+                            <Text style={styles.queueRetryText}>
+                              {entry.status === 'failed' ? 'Retry' : 'Upload now'}
+                            </Text>
+                          )}
+                        </Pressable>
+                        <Pressable
+                          style={({ pressed }) => [
+                            styles.queueDeleteButton,
+                            isActive && styles.downloadApiKeyButtonDisabled,
+                            pressed && !isActive && styles.downloadApiKeyButtonPressed,
+                          ]}
+                          disabled={isActive}
+                          onPress={() => confirmRemoveQueuedUpload(entry)}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove ${title} from the upload queue`}
+                        >
+                          <Text style={styles.queueDeleteText}>×</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
               <Pressable
                 style={({ pressed }) => [
                   styles.queueRetryButton,
@@ -415,6 +527,63 @@ const styles = StyleSheet.create({
     color: '#00e5ff',
     fontSize: 13,
     fontWeight: '700',
+  },
+  queueList: {
+    gap: 10,
+    marginTop: 12,
+  },
+  queueEntry: {
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 229, 255, 0.15)',
+    backgroundColor: '#07172b',
+  },
+  queueEntryTitle: {
+    color: '#ffffff',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  queueEntryStatus: {
+    color: '#7b95b0',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  queueEntryError: {
+    color: '#fb7185',
+    fontSize: 11,
+    marginTop: 4,
+  },
+  queueEntryActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+  },
+  queueSongButton: {
+    flex: 1,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(0, 229, 255, 0.4)',
+    backgroundColor: '#051120',
+  },
+  queueDeleteButton: {
+    width: 40,
+    minHeight: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 113, 133, 0.45)',
+    backgroundColor: '#16080e',
+  },
+  queueDeleteText: {
+    color: '#fb7185',
+    fontSize: 22,
+    lineHeight: 24,
+    fontWeight: '600',
   },
   downloadApiKeyMessage: {
     color: '#34d399',

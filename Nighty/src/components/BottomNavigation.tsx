@@ -11,6 +11,8 @@ type BottomNavigationProps = {
 export function BottomNavigation({ activeTab, onChange }: BottomNavigationProps) {
   const items: { tab: AppTab; icon: string; label: string }[] = [
     { tab: 'libraries', icon: '♫', label: 'Libraries' },
+    { tab: 'tracks', icon: '☷', label: 'Tracks' },
+    { tab: 'offline', icon: '↓', label: 'Offline' },
     { tab: 'settings', icon: '⚙', label: 'Settings' },
   ];
 
