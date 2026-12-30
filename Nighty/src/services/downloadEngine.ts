@@ -1,4 +1,5 @@
 import * as SecureStore from 'expo-secure-store';
+import { fetch as expoFetch } from 'expo/fetch';
 import { Directory, File, Paths } from 'expo-file-system';
 
 export const DOWNLOAD_ENGINE_URL = 'http://127.0.0.1:53781';
@@ -81,7 +82,7 @@ export const downloadYoutubeMp3 = async (youtubeUrl: string): Promise<Mp3Downloa
   }
 
   console.info('[Download engine] POST /mp3', { url: youtubeUrl });
-  const response = await fetch(`${DOWNLOAD_ENGINE_URL}/mp3`, {
+  const response = await expoFetch(`${DOWNLOAD_ENGINE_URL}/mp3`, {
     method: 'POST',
     headers: {
       Accept: 'audio/mpeg, application/json',
@@ -106,9 +107,9 @@ export const downloadYoutubeMp3 = async (youtubeUrl: string): Promise<Mp3Downloa
     );
   }
 
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length === 0) {
-    throw new Error('The download service returned an empty MP3 file.');
+  const body = response.body;
+  if (!body) {
+    throw new Error('The download service did not provide a stream for the MP3 file.');
   }
 
   const downloadsDirectory = new Directory(Paths.document, 'engine-downloads');
@@ -117,9 +118,28 @@ export const downloadYoutubeMp3 = async (youtubeUrl: string): Promise<Mp3Downloa
   const file = new File(downloadsDirectory, fileName);
   file.create({ overwrite: true });
 
+  const reader = body.getReader();
+  const writer = file.writableStream().getWriter();
+  let size = 0;
   try {
-    file.write(bytes);
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      await writer.write(value);
+      size += value.byteLength;
+    }
+    await writer.close();
   } catch (error) {
+    try {
+      await reader.cancel(error);
+    } catch (cleanupError) {
+      console.warn('[Download engine] Could not cancel the incomplete MP3 stream.', cleanupError);
+    }
+    try {
+      await writer.abort(error);
+    } catch (cleanupError) {
+      console.warn('[Download engine] Could not close the incomplete MP3 file.', cleanupError);
+    }
     try {
       if (file.exists) {
         file.delete();
@@ -129,18 +149,24 @@ export const downloadYoutubeMp3 = async (youtubeUrl: string): Promise<Mp3Downloa
     }
     throw error;
   }
+  if (size === 0) {
+    if (file.exists) {
+      file.delete();
+    }
+    throw new Error('The download service returned an empty MP3 file.');
+  }
 
   console.info('[Download engine] MP3 saved', {
     status: response.status,
     contentType,
     fileName,
-    size: bytes.length,
+    size,
   });
 
   return {
     statusCode: response.status,
     fileName,
     fileUri: file.uri,
-    size: bytes.length,
+    size,
   };
 };

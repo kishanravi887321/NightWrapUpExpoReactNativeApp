@@ -7,6 +7,7 @@ export type SongUploadQueueEntry = {
   ownerId: string;
   libraryId: string;
   youtubeUrl: string;
+  title?: string;
   fileUri: string;
   fileName: string;
   fileSize: number;
@@ -67,6 +68,7 @@ const isQueueEntry = (value: unknown): value is SongUploadQueueEntry =>
   typeof value.ownerId === 'string' &&
   typeof value.libraryId === 'string' &&
   typeof value.youtubeUrl === 'string' &&
+  (value.title === undefined || typeof value.title === 'string') &&
   typeof value.fileUri === 'string' &&
   typeof value.fileName === 'string' &&
   typeof value.fileSize === 'number' &&
