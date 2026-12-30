@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Platform, View } from 'react-native';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useShareIntent } from 'expo-share-intent';
+import type { FinishTrimmingEvent } from 'react-native-video-trim';
 import { BottomNavigation, AppTab } from './components/BottomNavigation';
 import { LoginScreen } from './components/LoginScreen';
 import { SplashScreen } from './components/SplashScreen';
@@ -9,12 +10,13 @@ import { LibraryScreen } from './components/LibraryScreen';
 import { OfflineScreen } from './components/OfflineScreen';
 import { SettingsScreen } from './components/SettingsScreen';
 import { TracksScreen } from './components/TracksScreen';
-import { clearSession, createLibrary, deleteSongFromLibrary, fetchLibraries, fetchSongsForLibrary, getStoredToken, mobileLogin, saveSongToLibrary } from './services/api';
+import { clearSession, createLibrary, deleteSongFromLibrary, fetchLibraries, fetchSongsForLibrary, getStoredToken, mobileLogin, replaceSongAudio } from './services/api';
 import {
   downloadSongLocally,
   getPlayableUri,
   loadLocalDownloads,
   LocalDownload,
+  replaceLocalDownloadWithTrimmedAudio,
   removeLocalDownload,
 } from './services/localDownloads';
 import { LibraryItem, SongItem } from './types/api';
@@ -29,6 +31,8 @@ import {
   updateLocalQueue,
 } from './services/localQueues';
 import { playbackClock } from './services/playbackClock';
+import { importYoutubeSongToLibrary } from './services/songImport';
+import type { SongImportStatus } from './services/songImport';
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
@@ -47,9 +51,15 @@ export default function App() {
   const [audioSourceUrl, setAudioSourceUrl] = useState<string | null>(null);
   const [sharedYoutubeUrl, setSharedYoutubeUrl] = useState<string | null>(null);
   const [isSavingSharedSong, setIsSavingSharedSong] = useState(false);
+  const [downloadEngineRequestStatus, setDownloadEngineRequestStatus] =
+    useState<SongImportStatus>({
+      state: 'idle',
+      message: 'Ready to download and add the shared song.',
+    });
   const [isCreatingLibrary, setIsCreatingLibrary] = useState(false);
   const [activeTab, setActiveTab] = useState<AppTab>('libraries');
   const [localDownloads, setLocalDownloads] = useState<Record<string, LocalDownload>>({});
+  const [cuttingSongId, setCuttingSongId] = useState<string | null>(null);
   const [downloadingSongId, setDownloadingSongId] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [playingLocalSongId, setPlayingLocalSongId] = useState<string | null>(null);
@@ -60,12 +70,19 @@ export default function App() {
   const [activeQueueId, setActiveQueueId] = useState<string | null>(null);
   const [isRepeat, setIsRepeat] = useState(false);
   const [isShuffle, setIsShuffle] = useState(false);
+  const [videoTrimModule, setVideoTrimModule] = useState<
+    typeof import('react-native-video-trim') | null
+  >(null);
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
   const audio = useAudioPlayer(null, { updateInterval: 500 });
   const audioStatus = useAudioPlayerStatus(audio);
   // Track the last played song id to detect switches and reset display time
   const lastTrackIdRef = useRef<string | null>(null);
   const userPauseIntentRef = useRef(false);
+  const downloadEngineRequestIdRef = useRef(0);
+  const downloadEngineInFlightRef = useRef(false);
+  const pendingTrimDownloadRef = useRef<LocalDownload | null>(null);
+  const videoTrimLoadErrorRef = useRef<string | null>(null);
 
   const isSongPlayable = (
     song: SongItem | null | undefined,
@@ -552,6 +569,157 @@ export default function App() {
     }
   };
 
+  const handleTrimFinished = async (event: FinishTrimmingEvent) => {
+    const download = pendingTrimDownloadRef.current;
+    if (!download) return;
+
+    let cloudSongUpdated = false;
+    try {
+      const updatedSong = await replaceSongAudio(
+        download.songId,
+        event.outputPath,
+        event.duration / 1000,
+      );
+      cloudSongUpdated = true;
+
+      setSongsByLibrary((current) => {
+        const librarySongs = current[download.libraryId];
+        if (!librarySongs) return current;
+        const songIndex = librarySongs.findIndex((song) => song._id === download.songId);
+        if (songIndex < 0) return current;
+        const mappedSong = mapSong(updatedSong, songIndex);
+        return {
+          ...current,
+          [download.libraryId]: librarySongs.map((song) =>
+            song._id === download.songId ? mappedSong : song,
+          ),
+        };
+      });
+
+      const updatedDownload = await replaceLocalDownloadWithTrimmedAudio(
+        download,
+        event.outputPath,
+        event.duration / 1000,
+      );
+      setLocalDownloads((current) => ({
+        ...current,
+        [download.songId]: updatedDownload,
+      }));
+
+      if (playingLocalSongId === download.songId) {
+        try {
+          audio.replace(updatedDownload.localUri);
+          setAudioSourceUrl(updatedDownload.localUri);
+          setIsPlaying(false);
+        } catch (playbackError) {
+          const message = playbackError instanceof Error ? playbackError.message : 'Unknown error.';
+          setError(`The song was replaced, but the player could not reload the local clip: ${message}`);
+        }
+      }
+
+      Alert.alert(
+        'Song replaced',
+        'The trimmed clip now replaces this song in your library and offline downloads.',
+      );
+    } catch (trimError) {
+      const message = trimError instanceof Error ? trimError.message : 'Unknown error.';
+      setError(
+        cloudSongUpdated
+          ? `The Cloudinary song was replaced, but the offline copy could not be updated: ${message}`
+          : `Could not replace the song audio: ${message}`,
+      );
+    } finally {
+      pendingTrimDownloadRef.current = null;
+      setCuttingSongId(null);
+    }
+  };
+
+  const trimFinishedHandlerRef = useRef(handleTrimFinished);
+  trimFinishedHandlerRef.current = handleTrimFinished;
+
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    let isMounted = true;
+    let subscriptions: Array<{ remove: () => void }> = [];
+    void import('react-native-video-trim')
+      .then((module) => {
+        if (!isMounted) return;
+        setVideoTrimModule(module);
+        subscriptions = [
+          module.default.onFinishTrimming((event) => {
+            void trimFinishedHandlerRef.current(event);
+          }),
+          module.default.onCancel(() => {
+            pendingTrimDownloadRef.current = null;
+            setCuttingSongId(null);
+          }),
+          module.default.onError(({ message }) => {
+            if (!pendingTrimDownloadRef.current) return;
+            pendingTrimDownloadRef.current = null;
+            setCuttingSongId(null);
+            setError(`Audio trimming failed: ${message}`);
+          }),
+        ];
+      })
+      .catch((loadError: unknown) => {
+        videoTrimLoadErrorRef.current =
+          loadError instanceof Error ? loadError.message : 'Native audio trimmer unavailable.';
+      });
+
+    return () => {
+      isMounted = false;
+      subscriptions.forEach((subscription) => subscription.remove());
+      pendingTrimDownloadRef.current = null;
+    };
+  }, []);
+
+  const handleCutSong = (download: LocalDownload) => {
+    if (Platform.OS === 'web') return;
+    if (pendingTrimDownloadRef.current) return;
+    if (!videoTrimModule) {
+      setError(
+        videoTrimLoadErrorRef.current
+          ? `Audio trimmer unavailable: ${videoTrimLoadErrorRef.current}`
+          : 'Audio trimmer is still loading. Try again in a moment.',
+      );
+      return;
+    }
+
+    try {
+      pendingTrimDownloadRef.current = download;
+      setCuttingSongId(download.songId);
+      setError('');
+      if (isPlaying || audioStatus.playing) {
+        audio.pause();
+        setIsPlaying(false);
+      }
+      videoTrimModule.showEditor(download.localUri, {
+        type: 'audio',
+        outputExt: 'm4a',
+        enablePreciseTrimming: true,
+        theme: 'dark',
+        headerText: 'Cut song',
+        headerTextColor: '#ffffff',
+        trimmerColor: '#00e5ff',
+        handleIconColor: '#030914',
+        waveformColor: '#00e5ff',
+        waveformBackgroundColor: '#051120',
+        durationFormat: 'mm:ss',
+        minDuration: 1000,
+        fullScreenModalIOS: true,
+      });
+    } catch (trimError) {
+      pendingTrimDownloadRef.current = null;
+      setCuttingSongId(null);
+      setError(
+        trimError instanceof Error
+          ? `Could not open the audio trimmer: ${trimError.message}`
+          : 'Could not open the audio trimmer.',
+      );
+    }
+  };
+
   const handleSongPress = async (songId: string, libraryId?: string) => {
     const targetLibraryId = libraryId ?? selectedLibraryId;
     if (!targetLibraryId) {
@@ -705,23 +873,100 @@ export default function App() {
     console.warn('[NightWrapUp] Pull-to-refresh finished');
   };
 
-  const handleSaveSharedSong = (libraryId: string) => {
+  const handleSaveSharedSong = async (libraryId: string) => {
     const youtubeUrl = sharedYoutubeUrl;
-    if (!youtubeUrl) {
+    if (!youtubeUrl || downloadEngineInFlightRef.current) {
       return;
     }
 
-    setIsSavingSharedSong(false);
-    setSharedYoutubeUrl(null);
-    resetShareIntent();
+    const requestId = ++downloadEngineRequestIdRef.current;
+    downloadEngineInFlightRef.current = true;
+    setIsSavingSharedSong(true);
     setError('');
+    setDownloadEngineRequestStatus({
+      state: 'pending',
+      message: 'Starting the song import.',
+    });
 
-    void saveSongToLibrary(libraryId, youtubeUrl)
-      .then(() => loadLibraries(libraryId))
-      .catch((saveError) => {
-        setError(saveError instanceof Error ? saveError.message : 'Could not save the shared song.');
+    try {
+      const result = await importYoutubeSongToLibrary(libraryId, youtubeUrl, (message) => {
+        if (requestId === downloadEngineRequestIdRef.current) {
+          setDownloadEngineRequestStatus({ state: 'pending', message });
+        }
       });
+      if (requestId !== downloadEngineRequestIdRef.current) {
+        return;
+      }
+
+      const librarySongs = songsByLibrary[libraryId] ?? [];
+      const existingIndex = librarySongs.findIndex((song) => song._id === result.song._id);
+      const mappedSong = mapSong(
+        result.song,
+        existingIndex >= 0 ? existingIndex : librarySongs.length,
+      );
+      setSongsByLibrary((current) => {
+        const currentSongs = current[libraryId] ?? [];
+        const songIndex = currentSongs.findIndex((song) => song._id === result.song._id);
+        return {
+          ...current,
+          [libraryId]:
+            songIndex >= 0
+              ? currentSongs.map((song, index) => (index === songIndex ? mappedSong : song))
+              : [...currentSongs, mappedSong],
+        };
+      });
+      if (existingIndex < 0) {
+        setLibraries((current) =>
+          current.map((library) =>
+            library._id === libraryId
+              ? {
+                  ...library,
+                  songCount: Math.max(library.songCount ?? 0, librarySongs.length + 1),
+                }
+              : library,
+          ),
+        );
+      }
+      setSelectedLibraryId(libraryId);
+
+      const message = result.alreadySaved
+        ? 'Already saved in this library. No MP3 upload was needed.'
+        : `Added “${result.song.title}” · MP3 HTTP ${result.mp3Download.statusCode} · ${(
+            result.mp3Download.size /
+            (1024 * 1024)
+          ).toFixed(2)} MB`;
+      setDownloadEngineRequestStatus({
+        state: 'downloaded',
+        message,
+      });
+    } catch (downloadError) {
+      const message =
+        downloadError instanceof Error
+          ? downloadError.message
+          : 'The song import failed.';
+      if (requestId === downloadEngineRequestIdRef.current) {
+        setDownloadEngineRequestStatus({ state: 'failed', message });
+      }
+    } finally {
+      setIsSavingSharedSong(false);
+      downloadEngineInFlightRef.current = false;
+      if (requestId !== downloadEngineRequestIdRef.current) {
+        setDownloadEngineRequestStatus({
+          state: 'idle',
+          message: 'Ready to download and add the current shared URL.',
+        });
+      }
+    }
   };
+
+  useEffect(() => {
+    downloadEngineRequestIdRef.current += 1;
+    setDownloadEngineRequestStatus((current) =>
+      current.state === 'pending'
+        ? { state: 'pending', message: 'Finishing the previous MP3 request…' }
+        : { state: 'idle', message: 'Ready to download and add the shared song.' },
+    );
+  }, [sharedYoutubeUrl]);
 
   const dismissSharedSong = () => {
     setSharedYoutubeUrl(null);
@@ -895,6 +1140,7 @@ export default function App() {
           sharedYoutubeUrl={sharedYoutubeUrl}
           isSavingSharedSong={isSavingSharedSong}
           onSaveSharedSong={(libraryId) => void handleSaveSharedSong(libraryId)}
+          downloadEngineRequestStatus={downloadEngineRequestStatus}
           onDismissSharedSong={dismissSharedSong}
           isCreatingLibrary={isCreatingLibrary}
           onCreateLibrary={(name, description) => handleCreateLibrary(name, description)}
@@ -970,6 +1216,8 @@ export default function App() {
           downloads={localDownloads}
           playingSongId={playingLocalSongId}
           onPlay={handlePlayLocalSong}
+          onCut={handleCutSong}
+          cuttingSongId={cuttingSongId}
           onRemove={(songId) => void handleRemoveLocalSong(songId)}
           isPlaying={isPlaying}
           currentTime={currentTime}

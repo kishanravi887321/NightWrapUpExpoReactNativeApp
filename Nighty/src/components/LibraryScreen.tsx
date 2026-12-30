@@ -22,6 +22,8 @@ import { SongArtwork as ModularSongArtwork } from './SongArtwork';
 import { TopMusicPlayerCard } from './TopMusicPlayerCard';
 import { RowWaveVisualizer } from './RowWaveVisualizer';
 import { LocalDownload } from '../services/localDownloads';
+import { BackendStatusIndicator } from './BackendStatusIndicator';
+import type { SongImportStatus } from '../services/songImport';
 
 const MINI_HEIGHT = 64;
 
@@ -48,6 +50,7 @@ type LibraryScreenProps = {
   sharedYoutubeUrl: string | null;
   isSavingSharedSong: boolean;
   onSaveSharedSong: (libraryId: string) => void;
+  downloadEngineRequestStatus: SongImportStatus;
   onDismissSharedSong: () => void;
   isCreatingLibrary: boolean;
   onCreateLibrary: (name: string, description: string) => Promise<LibraryItem>;
@@ -196,6 +199,7 @@ export function LibraryScreen({
   sharedYoutubeUrl,
   isSavingSharedSong,
   onSaveSharedSong,
+  downloadEngineRequestStatus,
   onDismissSharedSong,
   isCreatingLibrary,
   onCreateLibrary,
@@ -316,24 +320,54 @@ export function LibraryScreen({
             {isSavingSharedSong ? (
               <View style={styles.shareSavingStatus}>
                 <ActivityIndicator color="#00e5ff" size="small" />
-                <Text style={styles.shareSavingText}>Saving song...</Text>
+                <Text style={styles.shareSavingText}>
+                  {downloadEngineRequestStatus.message}
+                </Text>
               </View>
             ) : (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.shareSaveButton,
-                  !shareSelectedLibraryId && styles.shareSaveButtonDisabled,
-                  pressed && shareSelectedLibraryId && styles.shareSaveButtonPressed,
-                ]}
-                disabled={!shareSelectedLibraryId}
-                onPress={() => {
-                  if (shareSelectedLibraryId) {
-                    onSaveSharedSong(shareSelectedLibraryId);
+              <>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.shareSaveButton,
+                    (!shareSelectedLibraryId ||
+                      downloadEngineRequestStatus.state === 'downloaded') &&
+                      styles.shareSaveButtonDisabled,
+                    pressed &&
+                      shareSelectedLibraryId &&
+                      downloadEngineRequestStatus.state !== 'downloaded' &&
+                      styles.shareSaveButtonPressed,
+                  ]}
+                  disabled={
+                    !shareSelectedLibraryId ||
+                    downloadEngineRequestStatus.state === 'downloaded'
                   }
-                }}
-              >
-                <Text style={styles.shareSaveText}>Save</Text>
-              </Pressable>
+                  onPress={() => {
+                    if (shareSelectedLibraryId) {
+                      onSaveSharedSong(shareSelectedLibraryId);
+                    }
+                  }}
+                >
+                  <Text style={styles.shareSaveText}>
+                    {downloadEngineRequestStatus.state === 'downloaded'
+                      ? 'Added to library'
+                      : downloadEngineRequestStatus.state === 'failed'
+                        ? 'Retry import'
+                        : 'Download & add to library'}
+                  </Text>
+                </Pressable>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[
+                    styles.songImportStatus,
+                    downloadEngineRequestStatus.state === 'downloaded' &&
+                      styles.songImportStatusSuccess,
+                    downloadEngineRequestStatus.state === 'failed' &&
+                      styles.songImportStatusError,
+                  ]}
+                >
+                  {downloadEngineRequestStatus.message}
+                </Text>
+              </>
             )}
 
             {!isSavingSharedSong && (
@@ -474,6 +508,7 @@ export function LibraryScreen({
           </View>
           <Text style={styles.topBarTitle}>NightWrapUp</Text>
         </View>
+        <BackendStatusIndicator />
       </View>
 
       {error ? (
@@ -696,6 +731,18 @@ const styles = StyleSheet.create({
   shareLibraryListContent: {
     gap: 10,
     paddingBottom: 12,
+  },
+  songImportStatus: {
+    color: '#7b95b0',
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 10,
+  },
+  songImportStatusSuccess: {
+    color: '#34d399',
+  },
+  songImportStatusError: {
+    color: '#fb7185',
   },
   shareLibraryButton: {
     flexDirection: 'row',
