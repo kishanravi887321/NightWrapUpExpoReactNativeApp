@@ -1,10 +1,16 @@
+import { File } from 'expo-file-system';
 import {
+  ApiHttpError,
   completeMobileSongUpload,
   prepareMobileSongUpload,
   uploadSignedCloudinaryAsset,
 } from './api';
 import { downloadYoutubeMp3 } from './downloadEngine';
-import type { Mp3DownloadResult } from './downloadEngine';
+import {
+  enqueueSongUpload,
+  updateSongUploadQueueEntry,
+} from './songUploadQueue';
+import type { SongUploadQueueEntry } from './songUploadQueue';
 import type { ApiSong } from '../types/api';
 
 export type SongImportStatus =
@@ -13,17 +19,51 @@ export type SongImportStatus =
   | { state: 'downloaded'; message: string }
   | { state: 'failed'; message: string };
 
-export type YoutubeSongImportResult =
-  | { song: ApiSong; alreadySaved: true }
-  | { song: ApiSong; alreadySaved: false; mp3Download: Mp3DownloadResult };
+export type YoutubeSongQueueResult =
+  | { alreadySaved: true; song: ApiSong }
+  | { alreadySaved: false; job: SongUploadQueueEntry };
 
 export type SongImportProgress = (message: string) => void;
 
-export const importYoutubeSongToLibrary = async (
+const refreshQueuedUpload = async (
+  job: SongUploadQueueEntry,
+): Promise<{ alreadySaved: true; song: ApiSong } | { alreadySaved: false; job: SongUploadQueueEntry }> => {
+  const preparation = await prepareMobileSongUpload(job.libraryId, job.youtubeUrl);
+  if (preparation.alreadySaved) {
+    if (!preparation.song) {
+      throw new Error('The API marked this song as already saved but returned no song.');
+    }
+    return { alreadySaved: true, song: preparation.song };
+  }
+
+  const upload = preparation.cloudinaryUpload;
+  if (
+    !preparation.songId ||
+    !upload?.uploadUrl ||
+    !upload.apiKey ||
+    !upload.timestamp ||
+    !upload.publicId ||
+    !upload.signature
+  ) {
+    throw new Error('The API response is missing fresh signed upload details.');
+  }
+
+  const updatedJob = await updateSongUploadQueueEntry(job.id, {
+    songId: preparation.songId,
+    upload,
+    stage: 'ready',
+    status: 'queued',
+    lastError: undefined,
+  });
+  return { alreadySaved: false, job: updatedJob };
+};
+
+export const prepareYoutubeSongUpload = async (
+  ownerId: string,
   libraryId: string,
   youtubeUrl: string,
   onProgress: SongImportProgress,
-): Promise<YoutubeSongImportResult> => {
+): Promise<YoutubeSongQueueResult> => {
   onProgress('Preparing…');
   const preparation = await prepareMobileSongUpload(libraryId, youtubeUrl);
 
@@ -31,7 +71,7 @@ export const importYoutubeSongToLibrary = async (
     if (!preparation.song) {
       throw new Error('The API marked this song as already saved but returned no song.');
     }
-    return { song: preparation.song, alreadySaved: true };
+    return { alreadySaved: true, song: preparation.song };
   }
 
   const upload = preparation.cloudinaryUpload;
@@ -49,16 +89,104 @@ export const importYoutubeSongToLibrary = async (
   onProgress('Downloading…');
   const mp3Download = await downloadYoutubeMp3(youtubeUrl);
 
+  try {
+    const job = await enqueueSongUpload({
+      ownerId,
+      libraryId,
+      youtubeUrl,
+      fileUri: mp3Download.fileUri,
+      fileName: mp3Download.fileName,
+      fileSize: mp3Download.size,
+      songId: preparation.songId,
+      upload,
+    });
+    return { alreadySaved: false, job };
+  } catch (error) {
+    try {
+      const file = new File(mp3Download.fileUri);
+      if (file.exists) {
+        file.delete();
+      }
+    } catch (cleanupError) {
+      console.warn('[Song upload queue] Could not remove an MP3 that was not queued.', cleanupError);
+    }
+    throw error;
+  }
+};
+
+export const uploadQueuedSong = async (
+  job: SongUploadQueueEntry,
+  onProgress: SongImportProgress,
+): Promise<ApiSong> => {
+  const mp3File = new File(job.fileUri);
+  if (!mp3File.exists) {
+    throw new Error(`The queued MP3 file is missing: ${job.fileName}`);
+  }
+
+  let currentJob = job;
+
+  if (currentJob.stage === 'uploaded') {
+    onProgress('Finishing…');
+    return completeMobileSongUpload(currentJob.songId);
+  }
+
+  if (currentJob.stage === 'uploading') {
+    onProgress('Checking upload…');
+    try {
+      return await completeMobileSongUpload(currentJob.songId);
+    } catch (error) {
+      if (!(error instanceof ApiHttpError) || error.statusCode !== 409) {
+        throw error;
+      }
+
+      const refreshed = await refreshQueuedUpload(currentJob);
+      if (refreshed.alreadySaved) {
+        return refreshed.song;
+      }
+      currentJob = refreshed.job;
+    }
+  }
+
   onProgress('Uploading…');
-  await uploadSignedCloudinaryAsset(
-    upload,
-    mp3Download.fileUri,
-    mp3Download.fileName,
-    'Could not upload the MP3 to Cloudinary.',
-  );
+  await updateSongUploadQueueEntry(currentJob.id, {
+    stage: 'uploading',
+    status: 'queued',
+    lastError: undefined,
+  });
 
+  try {
+    await uploadSignedCloudinaryAsset(
+      currentJob.upload,
+      currentJob.fileUri,
+      currentJob.fileName,
+      'Could not upload the MP3 to Cloudinary.',
+    );
+  } catch {
+    onProgress('Refreshing upload…');
+    const refreshed = await refreshQueuedUpload(currentJob);
+    if (refreshed.alreadySaved) {
+      return refreshed.song;
+    }
+    currentJob = refreshed.job;
+    onProgress('Uploading…');
+    await updateSongUploadQueueEntry(currentJob.id, {
+      stage: 'uploading',
+      status: 'queued',
+      lastError: undefined,
+    });
+    await uploadSignedCloudinaryAsset(
+      currentJob.upload,
+      currentJob.fileUri,
+      currentJob.fileName,
+      'Could not upload the MP3 to Cloudinary.',
+    );
+  }
+
+  await updateSongUploadQueueEntry(currentJob.id, {
+    stage: 'uploaded',
+    status: 'queued',
+    lastError: undefined,
+  });
   onProgress('Finishing…');
-  const song = await completeMobileSongUpload(preparation.songId);
-
-  return { song, alreadySaved: false, mp3Download };
+  return completeMobileSongUpload(currentJob.songId);
 };

@@ -29,6 +29,7 @@ export type MobileSongUploadPreparation = {
 const STORAGE_KEYS = {
   accessToken: 'nightwrapup_access_token',
   refreshToken: 'nightwrapup_refresh_token',
+  userId: 'nightwrapup_user_id',
 };
 
 const readJson = async <T>(response: Response): Promise<T | null> => {
@@ -47,18 +48,34 @@ const logApiPayload = (label: string, value: unknown) => {
   }
 };
 
-export const saveSession = async (accessToken: string, refreshToken: string) => {
+export class ApiHttpError extends Error {
+  constructor(message: string, readonly statusCode: number) {
+    super(message);
+    this.name = 'ApiHttpError';
+  }
+}
+
+export const saveSession = async (
+  accessToken: string,
+  refreshToken: string,
+  userId?: string,
+) => {
   await SecureStore.setItemAsync(STORAGE_KEYS.accessToken, accessToken);
   await SecureStore.setItemAsync(STORAGE_KEYS.refreshToken, refreshToken);
+  if (userId) {
+    await SecureStore.setItemAsync(STORAGE_KEYS.userId, userId);
+  }
 };
 
 export const clearSession = async () => {
   await SecureStore.deleteItemAsync(STORAGE_KEYS.accessToken);
   await SecureStore.deleteItemAsync(STORAGE_KEYS.refreshToken);
+  await SecureStore.deleteItemAsync(STORAGE_KEYS.userId);
 };
 
 export const getStoredToken = async () => SecureStore.getItemAsync(STORAGE_KEYS.accessToken);
 export const getStoredRefreshToken = async () => SecureStore.getItemAsync(STORAGE_KEYS.refreshToken);
+export const getStoredUserId = async () => SecureStore.getItemAsync(STORAGE_KEYS.userId);
 
 export const refreshSession = async (): Promise<boolean> => {
   const refreshToken = await getStoredRefreshToken();
@@ -136,7 +153,7 @@ export const requestWithAuth = async <T>(
       payload && typeof payload === 'object' && 'message' in payload && typeof payload.message === 'string'
         ? payload.message
         : 'Request failed.';
-    throw new Error(message);
+    throw new ApiHttpError(message, response.status);
   }
 
   if (Array.isArray(payload)) {
@@ -164,11 +181,17 @@ export const mobileLogin = async (email: string, secretKey: string): Promise<Mob
 
   const payload = await readJson<ApiEnvelope<MobileLoginResponse>>(response);
 
-  if (!response.ok || !payload?.success || !payload.data?.accessToken || !payload.data?.refreshToken) {
+  if (
+    !response.ok ||
+    !payload?.success ||
+    !payload.data?.accessToken ||
+    !payload.data?.refreshToken ||
+    !payload.data?.user?.id
+  ) {
     throw new Error(payload?.message ?? 'Mobile login failed.');
   }
 
-  await saveSession(payload.data.accessToken, payload.data.refreshToken);
+  await saveSession(payload.data.accessToken, payload.data.refreshToken, payload.data.user.id);
   return payload.data;
 };
 
