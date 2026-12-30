@@ -49,7 +49,7 @@ type LibraryScreenProps = {
   isPlaying: boolean;
   sharedYoutubeUrl: string | null;
   isSavingSharedSong: boolean;
-  onSaveSharedSong: (libraryId: string) => void;
+  onSaveSharedSong: (libraryId: string, method: 'server' | 'local') => void;
   downloadEngineRequestStatus: SongImportStatus;
   onDismissSharedSong: () => void;
   isCreatingLibrary: boolean;
@@ -249,6 +249,10 @@ export function LibraryScreen({
   const [collapsibleHeaderHeight, setCollapsibleHeaderHeight] = useState(0);
   const scrollY = useRef(new Animated.Value(0)).current;
   const shouldCollapseHeader = selectedSongs.length > 1;
+  const canStartSharedSong =
+    Boolean(shareSelectedLibraryId) &&
+    !isSavingSharedSong &&
+    downloadEngineRequestStatus.state !== 'downloaded';
   const headerTranslateY = scrollY.interpolate({
     inputRange: [0, collapsibleHeaderHeight || 1],
     outputRange: [0, shouldCollapseHeader ? -(collapsibleHeaderHeight || 1) : 0],
@@ -317,58 +321,66 @@ export function LibraryScreen({
               </Pressable>
             </ScrollView>
 
-            {isSavingSharedSong ? (
+            {isSavingSharedSong && (
               <View style={styles.shareSavingStatus}>
                 <ActivityIndicator color="#00e5ff" size="small" />
                 <Text style={styles.shareSavingText}>
                   {downloadEngineRequestStatus.message}
                 </Text>
               </View>
-            ) : (
-              <>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.shareSaveButton,
-                    (!shareSelectedLibraryId ||
-                      downloadEngineRequestStatus.state === 'downloaded') &&
-                      styles.shareSaveButtonDisabled,
-                    pressed &&
-                      shareSelectedLibraryId &&
-                      downloadEngineRequestStatus.state !== 'downloaded' &&
-                      styles.shareSaveButtonPressed,
-                  ]}
-                  disabled={
-                    !shareSelectedLibraryId ||
-                    downloadEngineRequestStatus.state === 'downloaded'
-                  }
-                  onPress={() => {
-                    if (shareSelectedLibraryId) {
-                      onSaveSharedSong(shareSelectedLibraryId);
-                    }
-                  }}
-                >
-                  <Text style={styles.shareSaveText}>
-                    {downloadEngineRequestStatus.state === 'downloaded'
-                      ? 'Added to library'
-                      : downloadEngineRequestStatus.state === 'failed'
-                        ? 'Retry import'
-                        : 'Download & add to library'}
-                  </Text>
-                </Pressable>
-                <Text
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    styles.songImportStatus,
-                    downloadEngineRequestStatus.state === 'downloaded' &&
-                      styles.songImportStatusSuccess,
-                    downloadEngineRequestStatus.state === 'failed' &&
-                      styles.songImportStatusError,
-                  ]}
-                >
-                  {downloadEngineRequestStatus.message}
-                </Text>
-              </>
             )}
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.shareSaveButton,
+                !canStartSharedSong && styles.shareSaveButtonDisabled,
+                pressed && canStartSharedSong && styles.shareSaveButtonPressed,
+              ]}
+              disabled={!canStartSharedSong}
+              onPress={() => {
+                if (shareSelectedLibraryId) {
+                  onSaveSharedSong(shareSelectedLibraryId, 'server');
+                }
+              }}
+            >
+              <Text style={styles.shareSaveText}>
+                {downloadEngineRequestStatus.state === 'downloaded'
+                  ? 'Added to library'
+                  : 'Download on server & add'}
+              </Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [
+                styles.shareSaveButton,
+                styles.shareSaveLocalButton,
+                !canStartSharedSong && styles.shareSaveButtonDisabled,
+                pressed && canStartSharedSong && styles.shareSaveLocalButtonPressed,
+              ]}
+              disabled={!canStartSharedSong}
+              onPress={() => {
+                if (shareSelectedLibraryId) {
+                  onSaveSharedSong(shareSelectedLibraryId, 'local');
+                }
+              }}
+            >
+              <Text style={[styles.shareSaveText, styles.shareSaveLocalText]}>
+                {downloadEngineRequestStatus.state === 'downloaded'
+                  ? 'Added to library'
+                  : 'Download locally & add'}
+              </Text>
+            </Pressable>
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.songImportStatus,
+                downloadEngineRequestStatus.state === 'downloaded' &&
+                  styles.songImportStatusSuccess,
+                downloadEngineRequestStatus.state === 'failed' &&
+                  styles.songImportStatusError,
+              ]}
+            >
+              {downloadEngineRequestStatus.message}
+            </Text>
 
             {!isSavingSharedSong && (
               <Pressable style={styles.shareCancelButton} onPress={onDismissSharedSong}>
@@ -818,6 +830,19 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.6,
     shadowRadius: 10,
     elevation: 4,
+  },
+  shareSaveLocalButton: {
+    backgroundColor: '#07172b',
+    borderWidth: 1,
+    borderColor: '#00e5ff',
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  shareSaveLocalButtonPressed: {
+    backgroundColor: '#0a1f38',
+  },
+  shareSaveLocalText: {
+    color: '#00e5ff',
   },
   shareSaveButtonDisabled: {
     backgroundColor: '#0c1b2c',

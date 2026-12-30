@@ -10,7 +10,18 @@ import { LibraryScreen } from './components/LibraryScreen';
 import { OfflineScreen } from './components/OfflineScreen';
 import { SettingsScreen } from './components/SettingsScreen';
 import { TracksScreen } from './components/TracksScreen';
-import { clearSession, createLibrary, deleteSongFromLibrary, fetchLibraries, fetchSongsForLibrary, getStoredToken, mobileLogin, replaceSongAudio } from './services/api';
+import {
+  clearSession,
+  createLibrary,
+  deleteSongFromLibrary,
+  fetchLibraries,
+  fetchSongsForLibrary,
+  getStoredToken,
+  mobileLogin,
+  replaceSongAudio,
+  saveSongToLibrary,
+} from './services/api';
+import { checkDownloadEngineHealth } from './services/downloadEngine';
 import {
   downloadSongLocally,
   getPlayableUri,
@@ -19,7 +30,7 @@ import {
   replaceLocalDownloadWithTrimmedAudio,
   removeLocalDownload,
 } from './services/localDownloads';
-import { LibraryItem, SongItem } from './types/api';
+import { ApiSong, LibraryItem, SongItem } from './types/api';
 import { mapLibrary, mapSong } from './utils/mappers';
 import {
   clearLocalQueues,
@@ -873,7 +884,10 @@ export default function App() {
     console.warn('[NightWrapUp] Pull-to-refresh finished');
   };
 
-  const handleSaveSharedSong = async (libraryId: string) => {
+  const handleSaveSharedSong = async (
+    libraryId: string,
+    method: 'server' | 'local',
+  ) => {
     const youtubeUrl = sharedYoutubeUrl;
     if (!youtubeUrl || downloadEngineInFlightRef.current) {
       return;
@@ -885,28 +899,40 @@ export default function App() {
     setError('');
     setDownloadEngineRequestStatus({
       state: 'pending',
-      message: 'Starting the song import.',
+      message:
+        method === 'local'
+          ? 'Checking the phone’s local download server.'
+          : 'Starting the server-side download.',
     });
 
     try {
-      const result = await importYoutubeSongToLibrary(libraryId, youtubeUrl, (message) => {
-        if (requestId === downloadEngineRequestIdRef.current) {
-          setDownloadEngineRequestStatus({ state: 'pending', message });
+      let song: ApiSong;
+      let result: Awaited<ReturnType<typeof importYoutubeSongToLibrary>> | null = null;
+
+      if (method === 'local') {
+        if (!(await checkDownloadEngineHealth())) {
+          throw new Error('Start the local server first, then try downloading locally again.');
         }
-      });
+        result = await importYoutubeSongToLibrary(libraryId, youtubeUrl, (message) => {
+          if (requestId === downloadEngineRequestIdRef.current) {
+            setDownloadEngineRequestStatus({ state: 'pending', message });
+          }
+        });
+        song = result.song;
+      } else {
+        song = await saveSongToLibrary(libraryId, youtubeUrl);
+      }
+
       if (requestId !== downloadEngineRequestIdRef.current) {
         return;
       }
 
       const librarySongs = songsByLibrary[libraryId] ?? [];
-      const existingIndex = librarySongs.findIndex((song) => song._id === result.song._id);
-      const mappedSong = mapSong(
-        result.song,
-        existingIndex >= 0 ? existingIndex : librarySongs.length,
-      );
+      const existingIndex = librarySongs.findIndex((librarySong) => librarySong._id === song._id);
+      const mappedSong = mapSong(song, existingIndex >= 0 ? existingIndex : librarySongs.length);
       setSongsByLibrary((current) => {
         const currentSongs = current[libraryId] ?? [];
-        const songIndex = currentSongs.findIndex((song) => song._id === result.song._id);
+        const songIndex = currentSongs.findIndex((currentSong) => currentSong._id === song._id);
         return {
           ...current,
           [libraryId]:
@@ -929,12 +955,15 @@ export default function App() {
       }
       setSelectedLibraryId(libraryId);
 
-      const message = result.alreadySaved
-        ? 'Already saved in this library. No MP3 upload was needed.'
-        : `Added “${result.song.title}” · MP3 HTTP ${result.mp3Download.statusCode} · ${(
-            result.mp3Download.size /
-            (1024 * 1024)
-          ).toFixed(2)} MB`;
+      const message =
+        method === 'server'
+          ? `Added “${song.title}” using the server-side download.`
+          : result && !result.alreadySaved
+            ? `Added “${song.title}” · MP3 HTTP ${result.mp3Download.statusCode} · ${(
+                result.mp3Download.size /
+                (1024 * 1024)
+              ).toFixed(2)} MB`
+            : 'Already saved in this library. No MP3 upload was needed.';
       setDownloadEngineRequestStatus({
         state: 'downloaded',
         message,
@@ -1139,7 +1168,9 @@ export default function App() {
           isPlaying={isPlaying}
           sharedYoutubeUrl={sharedYoutubeUrl}
           isSavingSharedSong={isSavingSharedSong}
-          onSaveSharedSong={(libraryId) => void handleSaveSharedSong(libraryId)}
+          onSaveSharedSong={(libraryId, method) =>
+            void handleSaveSharedSong(libraryId, method)
+          }
           downloadEngineRequestStatus={downloadEngineRequestStatus}
           onDismissSharedSong={dismissSharedSong}
           isCreatingLibrary={isCreatingLibrary}

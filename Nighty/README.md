@@ -14,7 +14,7 @@ Then scan the QR code with Expo Go for Expo Go-compatible features, or press `w`
 
 On Android, run the download service on the same phone at `http://127.0.0.1:53781`. Save its API key in **Settings → Download Engine**; the app stores it in SecureStore and sends it only to the local `/mp3` endpoint.
 
-When a shared YouTube URL is added to a library, the app requests signed upload details from NightWrapUp, downloads the MP3 from the phone-local service, uploads the file directly to Cloudinary, and calls NightWrapUp's completion endpoint. If the song is already saved, the app skips the download and upload. The authenticated NightWrapUp token is never sent to Cloudinary.
+When a YouTube URL is shared, choose either server-side download (the existing `PUT /libraries/:libraryId/songs` route) or phone-local download. The local option checks `GET /health` first and asks you to start the local service if it is unavailable. For local downloads, the app requests signed upload details from NightWrapUp, downloads the MP3 from the phone-local service, uploads it directly to Cloudinary, and calls NightWrapUp's completion endpoint. If the song is already saved, the app skips the local download and upload. The authenticated NightWrapUp token is never sent to Cloudinary.
 
 Use this flow only for videos you own or are authorized to download.
 

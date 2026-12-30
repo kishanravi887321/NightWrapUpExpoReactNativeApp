@@ -187,6 +187,12 @@ export const createLibrary = async (name: string, description?: string): Promise
 export const fetchSongsForLibrary = async (libraryId: string): Promise<ApiSong[]> =>
   requestWithAuth<ApiSong[]>(`/libraries/${encodeURIComponent(libraryId)}/songs`);
 
+export const saveSongToLibrary = async (libraryId: string, youtubeUrl: string): Promise<ApiSong> =>
+  requestWithAuth<ApiSong>(`/libraries/${encodeURIComponent(libraryId)}/songs`, {
+    method: 'PUT',
+    body: JSON.stringify({ youtubeUrl: youtubeUrl.trim() }),
+  });
+
 export const prepareMobileSongUpload = async (
   libraryId: string,
   youtubeUrl: string,
